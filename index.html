@@ -1,0 +1,3127 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>나만의 일본 여행 올인원 플래너</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & Noto Sans KR -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet" />
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    body {
+      font-family: 'Inter', 'Noto Sans KR', -apple-system, BlinkMacSystemFont, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 flex justify-center selection:bg-indigo-100">
+  <!-- 모바일 퍼스트 중앙 컨테이너 -->
+  <div id="app" class="w-full max-w-md bg-slate-50 min-h-screen flex flex-col shadow-xl border-x border-slate-200/80 relative">
+    <!-- 토스트 알림 -->
+    <div id="toast-box" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-50 w-[90%] max-w-sm bg-slate-900/95 text-white text-xs font-semibold px-4 py-3 rounded-2xl shadow-lg flex items-center justify-between gap-2">
+      <span id="toast-text"></span>
+      <button type="button" onclick="hideToast()" class="text-slate-400 hover:text-white">
+        <i data-lucide="x" class="w-4 h-4"></i>
+      </button>
+    </div>
+
+    <!-- 상단 컨텍스트 헤더 -->
+    <header id="app-header" class="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 py-3"></header>
+
+    <!-- 메인 콘텐츠 스크롤 영역 -->
+    <main id="app-main" class="flex-1 overflow-y-auto pb-24 px-4 pt-4"></main>
+
+    <!-- 하단 5탭 고정 내비게이션 -->
+    <nav id="app-nav" class="sticky bottom-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 px-1.5 py-2"></nav>
+
+    <!-- 모달 컨테이너 -->
+    <div id="modal-root"></div>
+  </div>
+
+  <!-- Firebase Modular SDK & 애플리케이션 로직 -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import {
+      getAuth,
+      signInAnonymously,
+      signInWithCustomToken,
+      onAuthStateChanged,
+      GoogleAuthProvider,
+      signInWithPopup,
+      signOut
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import {
+      getFirestore,
+      doc,
+      setDoc,
+      onSnapshot
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    // ------------------------------------------------------------------------
+    // 1. Firebase 초기화 (Google Auth + Firestore 실시간 클라우드 동기화)
+    // ------------------------------------------------------------------------
+    const firebaseConfig = typeof __firebase_config !== "undefined" ? JSON.parse(__firebase_config) : null;
+    const fbApp = firebaseConfig ? initializeApp(firebaseConfig) : null;
+    const auth = fbApp ? getAuth(fbApp) : null;
+    const db = fbApp ? getFirestore(fbApp) : null;
+    const appId = typeof __app_id !== "undefined" ? __app_id : "japan-travel-planner-html";
+    const LOCAL_STORAGE_KEY = "japan_all_in_one_planner_html_v1";
+
+    // ------------------------------------------------------------------------
+    // 2. 공통 상수 및 메타데이터
+    // ------------------------------------------------------------------------
+    const COIN_DENOMINATIONS = [500, 100, 50, 10, 5, 1];
+    const DEFAULT_COIN_POUCH = { 500: 0, 100: 0, 50: 0, 10: 0, 5: 0, 1: 0 };
+
+    const CATEGORY_META = {
+      food: { label: "식당·카페", icon: "utensils", badge: "bg-orange-50 text-orange-700 border-orange-200" },
+      transport: { label: "교통·이동", icon: "train", badge: "bg-sky-50 text-sky-700 border-sky-200" },
+      spot: { label: "관광·명소", icon: "camera", badge: "bg-emerald-50 text-emerald-700 border-emerald-200" },
+      hotel: { label: "숙소", icon: "hotel", badge: "bg-purple-50 text-purple-700 border-purple-200" },
+      shop: { label: "쇼핑", icon: "shopping-bag", badge: "bg-pink-50 text-pink-700 border-pink-200" }
+    };
+
+    const FLIGHT_TYPES = {
+      outbound: { label: "출국편 (가는 편)", badge: "bg-indigo-50 text-indigo-700 border-indigo-200" },
+      inbound: { label: "귀국편 (오는 편)", badge: "bg-emerald-50 text-emerald-700 border-emerald-200" },
+      domestic: { label: "일본 국내선·경유", badge: "bg-sky-50 text-sky-700 border-sky-200" }
+    };
+
+    const PAYMENT_METHODS = {
+      card: { label: "트래블카드", currency: "JPY", badge: "bg-indigo-50 text-indigo-700 border-indigo-200" },
+      cash: { label: "현금(엔화)", currency: "JPY", badge: "bg-emerald-50 text-emerald-700 border-emerald-200" },
+      ic_card: { label: "IC카드(교통)", currency: "JPY", badge: "bg-sky-50 text-sky-700 border-sky-200" },
+      krw_card: { label: "국내카드·계좌", currency: "KRW", badge: "bg-amber-50 text-amber-800 border-amber-200" }
+    };
+
+    const VOUCHER_CATEGORIES = {
+      qr: { label: "입국·탑승 QR", badge: "bg-indigo-50 text-indigo-700 border-indigo-200" },
+      ticket: { label: "교통·입장 패스", badge: "bg-sky-50 text-sky-700 border-sky-200" },
+      hotel: { label: "숙소 바우처", badge: "bg-purple-50 text-purple-700 border-purple-200" },
+      coupon: { label: "면세·할인쿠폰", badge: "bg-rose-50 text-rose-700 border-rose-200" }
+    };
+
+    const CHECKLIST_CATEGORIES = {
+      essential: "필수 여권·금융",
+      electronics: "전자기기·통신",
+      clothes: "의류·상비약",
+      etc: "기타 준비물"
+    };
+
+    const DEFAULT_CHECKLIST_TEMPLATE = [
+      { category: "essential", text: "여권 (유효기간 6개월 이상 확인)" },
+      { category: "essential", text: "비짓재팬웹(Visit Japan Web) 입국·세관 등록 완료" },
+      { category: "essential", text: "트래블월렛 / 트래블로그 카드 + 실물 여분 카드" },
+      { category: "essential", text: "환전한 일본 엔화 지폐 및 동전 지갑" },
+      { category: "electronics", text: "110V 돼지코 어댑터 (2구 멀티탭 추천)" },
+      { category: "electronics", text: "일본 eSIM 또는 유심 활성화 확인" },
+      { category: "electronics", text: "보조배터리 (기내 반입용) & 충전 케이블" },
+      { category: "clothes", text: "편한 운동화 (하루 1.5만 보 이상 대비)" },
+      { category: "clothes", text: "소화제, 진통제, 밴드, 동전파스" },
+      { category: "etc", text: "접이식 장바구니 (편의점·드럭스토어 봉투 유료)" }
+    ];
+
+    const JAPANESE_PHRASES = [
+      { id: "phr-1", situation: "편의점 · 계산대", kr: "봉투는 필요 없습니다.", jp: "レジ袋は大丈夫です。", pron: "레지부쿠로와 다이죠부데스" },
+      { id: "phr-2", situation: "편의점 · 도시락", kr: "이거 따뜻하게 데워주세요.", jp: "これ、温めてください。", pron: "코레, 아타타메테 쿠다사이" },
+      { id: "phr-3", situation: "식당 · 입장", kr: "두 명입니다. 자리 있나요?", jp: "二人です。席はありますか？", pron: "후타리데스. 세키와 아리마스카?" },
+      { id: "phr-4", situation: "식당 · 주문", kr: "한국어 메뉴판이 있나요?", jp: "韓国語のメニューはありますか？", pron: "칸코쿠고노 메뉴와 아리마스카?" },
+      { id: "phr-5", situation: "식당 · 계산", kr: "계산해 주세요. 카드로 할게요.", jp: "お会計お願いします。カードで払います。", pron: "오카이케 오네가이시마스. 카도데 하라이마스" },
+      { id: "phr-6", situation: "쇼핑 · 면세", kr: "면세(Tax-Free) 처리 가능한가요?", jp: "免税手続きはできますか？", pron: "멘제 테츠즈키와 데키마스카?" },
+      { id: "phr-7", situation: "식당 · 요청", kr: "물 한 잔 더 주실 수 있나요?", jp: "お水をもう一杯いただけますか？", pron: "오미즈오 모- 잇파이 이타다케마스카?" },
+      { id: "phr-8", situation: "교통 · 길찾기", kr: "이 전철은 [목적지]에 가나요?", jp: "この電車はそこに行きますか？", pron: "코노 덴샤와 소코니 이키마스카?" }
+    ];
+
+    // ------------------------------------------------------------------------
+    // 3. 유틸리티 함수
+    // ------------------------------------------------------------------------
+    const escapeHtml = (str) =>
+      String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
+
+    const createUid = (prefix = "id") => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+    const parseLocalDate = (dateStr) => {
+      if (!dateStr || typeof dateStr !== "string") return null;
+      const parts = dateStr.split("-").map(Number);
+      if (parts.length !== 3 || parts.some(isNaN)) return null;
+      return new Date(parts[0], parts[1] - 1, parts[2]);
+    };
+
+    const getTodayLocalDateStr = () => {
+      const now = new Date();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    };
+
+    const addDaysToDateStr = (dateStr, deltaDays) => {
+      const d = parseLocalDate(dateStr);
+      if (!d) return dateStr || "";
+      d.setDate(d.getDate() + deltaDays);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    };
+
+    const timeStrToMinutes = (timeStr) => {
+      if (!timeStr || typeof timeStr !== "string" || !timeStr.includes(":")) return null;
+      const [hh, mm] = timeStr.split(":").map(Number);
+      if (isNaN(hh) || isNaN(mm)) return null;
+      return hh * 60 + mm;
+    };
+
+    const suggestNextTime = (timeStr, hoursToAdd = 2) => {
+      if (!timeStr || typeof timeStr !== "string" || !timeStr.includes(":")) return "12:00";
+      const [hh, mm] = timeStr.split(":").map(Number);
+      if (isNaN(hh) || isNaN(mm)) return "12:00";
+      return `${String(Math.min(23, hh + hoursToAdd)).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+    };
+
+    const buildGoogleMapsSearchUrl = (placeTitle) =>
+      `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(placeTitle || "Japan")}`;
+
+    const buildDirectionsUrl = (originItem, destItem) =>
+      `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(originItem?.title || "")}&destination=${encodeURIComponent(destItem?.title || "")}&travelmode=transit`;
+
+    const decomposeChangeToCoins = (changeAmount) => {
+      let rem = Math.max(0, Math.round(changeAmount));
+      const result = { 500: 0, 100: 0, 50: 0, 10: 0, 5: 0, 1: 0 };
+      let totalCoins = 0;
+      for (const denom of COIN_DENOMINATIONS) {
+        const cnt = Math.floor(rem / denom);
+        result[denom] = cnt;
+        totalCoins += cnt;
+        rem %= denom;
+      }
+      return { coins: result, totalCoins };
+    };
+
+    const solveBestCoinPayment = (targetAmount, pouch) => {
+      const amount = Math.max(0, Math.round(Number(targetAmount) || 0));
+      if (amount <= 0) return null;
+      const safePouch = { ...DEFAULT_COIN_POUCH, ...(pouch || {}) };
+      const totalWalletCoins = COIN_DENOMINATIONS.reduce((sum, d) => sum + Math.max(0, Number(safePouch[d]) || 0), 0);
+
+      const maxSearchSum = Math.min(amount + 1000, 10000);
+      const dpCount = new Array(maxSearchSum + 1).fill(-1);
+      const dpChoice = Array.from({ length: maxSearchSum + 1 }, () => null);
+      dpCount[0] = 0;
+      dpChoice[0] = { ...DEFAULT_COIN_POUCH };
+
+      for (const denom of COIN_DENOMINATIONS) {
+        const avail = Math.min(Math.max(0, Number(safePouch[denom]) || 0), 30);
+        for (let k = 0; k < avail; k++) {
+          for (let s = maxSearchSum; s >= denom; s--) {
+            if (dpCount[s - denom] !== -1 && dpCount[s - denom] + 1 > dpCount[s]) {
+              dpCount[s] = dpCount[s - denom] + 1;
+              dpChoice[s] = { ...dpChoice[s - denom], [denom]: (dpChoice[s - denom][denom] || 0) + 1 };
+            }
+          }
+        }
+      }
+
+      let bestPlan = null;
+      if (amount <= maxSearchSum && dpCount[amount] > 0) {
+        bestPlan = {
+          billsAmount: 0,
+          coinsPaid: dpChoice[amount],
+          coinsPaidCount: dpCount[amount],
+          totalPaid: amount,
+          changeAmount: 0,
+          changeCoins: { ...DEFAULT_COIN_POUCH },
+          changeCoinsCount: 0,
+          netCoinDelta: -dpCount[amount]
+        };
+      }
+
+      const billBase = Math.ceil(amount / 1000) * 1000;
+      const candidateBills = [billBase];
+      if (billBase > 1000 && billBase - 1000 < amount) candidateBills.unshift(billBase - 1000);
+
+      for (const bills of candidateBills) {
+        for (let coinSum = 0; coinSum <= maxSearchSum; coinSum++) {
+          if (dpCount[coinSum] === -1) continue;
+          const totalPaid = bills + coinSum;
+          if (totalPaid < amount) continue;
+          const change = totalPaid - amount;
+          if (change >= 1000) continue;
+
+          const { coins: changeCoins, totalCoins: changeCoinsCount } = decomposeChangeToCoins(change);
+          const netDelta = changeCoinsCount - dpCount[coinSum];
+          if (!bestPlan || netDelta < bestPlan.netCoinDelta || (netDelta === bestPlan.netCoinDelta && changeCoinsCount < bestPlan.changeCoinsCount)) {
+            bestPlan = {
+              billsAmount: bills,
+              coinsPaid: dpChoice[coinSum],
+              coinsPaidCount: dpCount[coinSum],
+              totalPaid,
+              changeAmount: change,
+              changeCoins,
+              changeCoinsCount,
+              netCoinDelta: netDelta
+            };
+          }
+        }
+      }
+      return { totalWalletCoins, plan: bestPlan };
+    };
+
+    const computeExchangeStats = (exchangeRecords = [], fallbackRate = 905) => {
+      let totalJpy = 0;
+      let totalKrw = 0;
+      for (const rec of exchangeRecords) {
+        totalJpy += Number(rec.jpyAmount) || 0;
+        totalKrw += Number(rec.krwPaid) || 0;
+      }
+      const avgRatePer100 = totalJpy > 0 ? Number(((totalKrw / totalJpy) * 100).toFixed(2)) : Number(fallbackRate) || 905;
+      return { totalJpy, totalKrw, avgRatePer100 };
+    };
+
+    const compressImageToDataUrl = (file) =>
+      new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const img = new Image();
+          img.onload = () => {
+            const maxDim = 920;
+            let { width, height } = img;
+            if (width > maxDim || height > maxDim) {
+              if (width > height) {
+                height = Math.round((height * maxDim) / width);
+                width = maxDim;
+              } else {
+                width = Math.round((width * maxDim) / height);
+                height = maxDim;
+              }
+            }
+            const canvas = document.createElement("canvas");
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext("2d");
+            ctx.fillStyle = "#FFFFFF";
+            ctx.fillRect(0, 0, width, height);
+            ctx.drawImage(img, 0, 0, width, height);
+            resolve(canvas.toDataURL("image/jpeg", 0.8));
+          };
+          img.onerror = () => reject(new Error("이미지 디코딩 실패"));
+          img.src = e.target.result;
+        };
+        reader.onerror = () => reject(new Error("파일 읽기 실패"));
+        reader.readAsDataURL(file);
+      });
+
+    const renderSampleCodeSvg = (type = "qr", value = "JAPAN-TRIP", size = 140) => {
+      const safeVal = String(value || "JAPAN-TRIP");
+      if (type === "barcode") {
+        let barsHtml = "";
+        for (let i = 0; i < 42; i++) {
+          const charCode = safeVal.charCodeAt(i % safeVal.length) || 65;
+          const isDark = (charCode + i * 7) % 3 !== 0;
+          const barWidth = (charCode + i) % 2 === 0 ? 3 : 2;
+          if (isDark) {
+            barsHtml += `<rect x="${i * 4.5}" y="4" width="${barWidth}" height="48" fill="#0F172A" />`;
+          }
+        }
+        return `
+          <div class="bg-white p-3 rounded-xl border border-slate-200 flex flex-col items-center">
+            <svg viewBox="0 0 190 64" class="w-full max-w-[240px] h-16">
+              <rect x="0" y="0" width="190" height="64" fill="#FFFFFF" />
+              ${barsHtml}
+            </svg>
+            <span class="text-[11px] font-mono font-bold tracking-widest text-slate-700 mt-1">${escapeHtml(safeVal)}</span>
+          </div>
+        `;
+      }
+
+      const gridSize = 21;
+      let rectsHtml = "";
+      for (let r = 0; r < gridSize; r++) {
+        for (let c = 0; c < gridSize; c++) {
+          const isTopLeft = r < 7 && c < 7;
+          const isTopRight = r < 7 && c >= gridSize - 7;
+          const isBottomLeft = r >= gridSize - 7 && c < 7;
+          let filled = false;
+          if (isTopLeft || isTopRight || isBottomLeft) {
+            const lr = isBottomLeft ? r - (gridSize - 7) : r;
+            const lc = isTopRight ? c - (gridSize - 7) : c;
+            filled = lr === 0 || lr === 6 || lc === 0 || lc === 6 || (lr >= 2 && lr <= 4 && lc >= 2 && lc <= 4);
+          } else {
+            const seed = safeVal.charCodeAt((r * gridSize + c) % safeVal.length) || 70;
+            filled = (seed * (r + 3) + c * 11) % 5 < 2;
+          }
+          if (filled) {
+            rectsHtml += `<rect x="${c}" y="${r}" width="1" height="1" fill="#0F172A" />`;
+          }
+        }
+      }
+      return `
+        <div class="bg-white p-3 rounded-xl border border-slate-200 inline-flex flex-col items-center">
+          <svg width="${size}" height="${size}" viewBox="0 0 ${gridSize} ${gridSize}" class="block" shape-rendering="crispEdges">
+            <rect x="0" y="0" width="${gridSize}" height="${gridSize}" fill="#FFFFFF" />
+            ${rectsHtml}
+          </svg>
+        </div>
+      `;
+    };
+
+    // ------------------------------------------------------------------------
+    // 4. 초기 샘플 여행 데이터
+    // ------------------------------------------------------------------------
+    const INITIAL_TRIPS = [
+      {
+        id: "trip-osaka-2027",
+        title: "2027 오사카·교토 봄 여행",
+        startDate: "2027-04-10",
+        endDate: "2027-04-14",
+        totalDays: 5,
+        baseCurrencyRate: 905,
+        coinPouch: { 500: 2, 100: 4, 50: 1, 10: 6, 5: 1, 1: 4 },
+        flights: [
+          {
+            id: "flt-1",
+            type: "outbound",
+            airline: "대한항공",
+            flightNo: "KE723",
+            date: "2027-04-10",
+            depAirport: "인천 (ICN T2)",
+            depTime: "09:00",
+            arrAirport: "간사이 (KIX T1)",
+            arrTime: "10:45",
+            bookingRef: "K9X4LP",
+            seat: "18A · 위탁 23kg",
+            memo: "출발 2시간 전 스마트패스 수속"
+          },
+          {
+            id: "flt-2",
+            type: "inbound",
+            airline: "대한항공",
+            flightNo: "KE724",
+            date: "2027-04-14",
+            depAirport: "간사이 (KIX T1)",
+            depTime: "13:50",
+            arrAirport: "인천 (ICN T2)",
+            arrTime: "15:45",
+            bookingRef: "K9X4LP",
+            seat: "19F · 면세액체 위탁",
+            memo: "간사이 공항 면세점 12:30 마감"
+          }
+        ],
+        accommodations: [
+          {
+            id: "acc-1",
+            name: "크로스 호텔 오사카 (Cross Hotel Osaka)",
+            checkInDate: "2027-04-10",
+            checkInTime: "15:00",
+            checkOutDate: "2027-04-14",
+            checkOutTime: "11:00",
+            bookingRef: "OSK-88291",
+            address: "大阪府大阪市中央区心斎橋筋2-5-15",
+            phone: "+81-6-6213-8281",
+            googleMapsUrl: "https://www.google.com/maps/search/?api=1&query=Cross+Hotel+Osaka",
+            memo: "난바역 14번 출구 도보 3분 · 체크인 전 짐 보관 가능"
+          }
+        ],
+        exchangeRecords: [
+          { id: "exc-1", date: "2027-03-20", jpyAmount: 50000, krwPaid: 447250, ratePer100: 894.5, memo: "트래블월렛 1차 우대환전" },
+          { id: "exc-2", date: "2027-04-02", jpyAmount: 30000, krwPaid: 272400, ratePer100: 908.0, memo: "공항 수령 현금 엔화" }
+        ],
+        schedules: [
+          { id: "sch-1", day: 1, time: "10:45", title: "간사이 국제공항 제1터미널 도착", category: "transport", travelTime: "", googleMapsUrl: "https://www.google.com/maps/search/?api=1&query=Kansai+International+Airport", memo: "입국 심사 후 난카이 라피트 특급 티켓 교환" },
+          { id: "sch-2", day: 1, time: "12:30", title: "난바역 도착 및 호텔 짐 보관", category: "hotel", travelTime: "라피트 특급 약 40분", googleMapsUrl: "https://www.google.com/maps/search/?api=1&query=Cross+Hotel+Osaka", memo: "예약번호 #OSK-88291 · 체크인 15:00" },
+          { id: "sch-3", day: 1, time: "13:30", title: "이치란 도톤보리점 본관", category: "food", travelTime: "도보 약 6분", googleMapsUrl: "https://www.google.com/maps/search/?api=1&query=Ichiran+Dotonbori+Main+Building", memo: "비밀소스 3배, 마늘 1쪽, 차슈 추가 추천" },
+          { id: "sch-4", day: 1, time: "19:00", title: "돈키호테 도톤보리점 면세 쇼핑", category: "shop", travelTime: "도보 약 4분", googleMapsUrl: "https://www.google.com/maps/search/?api=1&query=Don+Quijote+Dotonbori", memo: "여권 필수 지참 · 10,000엔 이상 추가 할인쿠폰 적용" },
+          { id: "sch-5", day: 2, time: "08:30", title: "교토 기요미즈데라(청수사) 산책", category: "spot", travelTime: "게이한 전철 약 55분", googleMapsUrl: "https://www.google.com/maps/search/?api=1&query=Kiyomizu-dera+Kyoto", memo: "오전 9시 이전 방문 시 인파 적음" }
+        ],
+        vouchers: [
+          { id: "vou-1", title: "난카이 라피트 왕복 바우처", category: "ticket", codeType: "qr", codeValue: "NANKAI-RAPI-T-77412", memo: "난바역 창구 또는 무인발권기 QR 스캔" },
+          { id: "vou-2", title: "돈키호테 최대 15% 면세 할인쿠폰", category: "coupon", codeType: "barcode", codeValue: "4901234567894", memo: "계산 전 바코드 제시 (세전 10,000엔 이상 10%+5%)" }
+        ],
+        expenses: [
+          { id: "exp-1", day: 0, title: "인천 ↔ 간사이 왕복 항공권", currency: "KRW", amount: 342000, paymentMethod: "krw_card", isTaxFree: false },
+          { id: "exp-2", day: 0, title: "크로스 호텔 오사카 4박 숙박비", currency: "KRW", amount: 618000, paymentMethod: "krw_card", isTaxFree: false },
+          { id: "exp-3", day: 1, title: "이치란 라멘 점심 식사", currency: "JPY", amount: 2980, paymentMethod: "cash", isTaxFree: false },
+          { id: "exp-4", day: 1, title: "돈키호테 의약품·간식 면세 쇼핑", currency: "JPY", amount: 14800, paymentMethod: "card", isTaxFree: true }
+        ],
+        taxFreePurchases: [
+          { id: "tf-1", store: "돈키호테 도톤보리점", name: "동전파스, 카베진, 휴족시간, 곤약젤리", type: "consumable", amountJpy: 14800, checked: false, memo: "밀봉 봉투 출국 전 개봉 금지 · 위탁수하물 보관" }
+        ],
+        checklist: DEFAULT_CHECKLIST_TEMPLATE.map((item, idx) => ({
+          id: `chk-osaka-${idx}`,
+          category: item.category,
+          text: item.text,
+          checked: idx < 3
+        }))
+      },
+      {
+        id: "trip-tokyo-2027",
+        title: "2027 도쿄·하코네 미식 투어",
+        startDate: "2027-06-18",
+        endDate: "2027-06-21",
+        totalDays: 4,
+        baseCurrencyRate: 910,
+        coinPouch: { 500: 1, 100: 3, 50: 0, 10: 5, 5: 0, 1: 2 },
+        flights: [
+          {
+            id: "flt-tk-1",
+            type: "outbound",
+            airline: "아시아나항공",
+            flightNo: "OZ102",
+            date: "2027-06-18",
+            depAirport: "인천 (ICN T1)",
+            depTime: "09:00",
+            arrAirport: "나리타 (NRT T1)",
+            arrTime: "11:20",
+            bookingRef: "TYO772",
+            seat: "14A",
+            memo: "도착 후 넥스(N’EX) 왕복권 발권"
+          }
+        ],
+        accommodations: [
+          {
+            id: "acc-tk-1",
+            name: "호텔 그레이서리 신주쿠 (Hotel Gracery Shinjuku)",
+            checkInDate: "2027-06-18",
+            checkInTime: "14:00",
+            checkOutDate: "2027-06-21",
+            checkOutTime: "11:00",
+            bookingRef: "GRC-55102",
+            address: "東京都新宿区歌舞伎町1-19-1",
+            phone: "+81-3-6833-2489",
+            googleMapsUrl: "https://www.google.com/maps/search/?api=1&query=Hotel+Gracery+Shinjuku",
+            memo: "고질라 헤드 빌딩 · 신주쿠역 동쪽 출구 도보 5분"
+          }
+        ],
+        exchangeRecords: [
+          { id: "exc-tk-1", date: "2027-06-10", jpyAmount: 60000, krwPaid: 541200, ratePer100: 902.0, memo: "토스뱅크 외화통장 환전" }
+        ],
+        schedules: [
+          { id: "sch-tk-1", day: 1, time: "11:20", title: "나리타 국제공항 도착 → 넥스(N’EX) 탑승", category: "transport", travelTime: "", googleMapsUrl: "https://www.google.com/maps/search/?api=1&query=Narita+International+Airport", memo: "신주쿠역 직통 왕복 티켓 발권" },
+          { id: "sch-tk-2", day: 1, time: "14:00", title: "호텔 그레이서리 신주쿠 체크인", category: "hotel", travelTime: "N’EX 특급 약 85분", googleMapsUrl: "https://www.google.com/maps/search/?api=1&query=Hotel+Gracery+Shinjuku", memo: "고층 시티뷰 요청" },
+          { id: "sch-tk-3", day: 1, time: "18:00", title: "시부야 스카이 야경 전망대", category: "spot", travelTime: "JR 야마노테선 약 12분", googleMapsUrl: "https://www.google.com/maps/search/?api=1&query=Shibuya+Sky", memo: "일몰 30분 전 입장 예약 완료" }
+        ],
+        vouchers: [
+          { id: "vou-tk-1", title: "시부야 스카이 18:00 입장권 QR", category: "ticket", codeType: "qr", codeValue: "SHIBUYA-SKY-1800-8821", memo: "14층 엘리베이터 탑승 전 QR 스캔" }
+        ],
+        expenses: [
+          { id: "exp-tk-1", day: 0, title: "인천 ↔ 나리타 왕복 항공권", currency: "KRW", amount: 389000, paymentMethod: "krw_card", isTaxFree: false }
+        ],
+        taxFreePurchases: [],
+        checklist: DEFAULT_CHECKLIST_TEMPLATE.map((item, idx) => ({
+          id: `chk-tokyo-${idx}`,
+          category: item.category,
+          text: item.text,
+          checked: false
+        }))
+      }
+    ];
+
+    const migrateTripData = (trip) => {
+      const start = parseLocalDate(trip.startDate);
+      const end = parseLocalDate(trip.endDate);
+      const dateDiffDays = start && end ? Math.max(1, Math.round((end - start) / (1000 * 60 * 60 * 24)) + 1) : 1;
+      const computedTotalDays = Math.max(Number(trip.totalDays) || 1, dateDiffDays);
+
+      return {
+        ...trip,
+        id: trip.id || createUid("trip"),
+        title: trip.title || "일본 여행",
+        startDate: trip.startDate || "2027-05-01",
+        endDate: trip.endDate || "2027-05-04",
+        totalDays: computedTotalDays,
+        baseCurrencyRate: Number(trip.baseCurrencyRate) || 905,
+        coinPouch: { ...DEFAULT_COIN_POUCH, ...(trip.coinPouch || {}) },
+        flights: Array.isArray(trip.flights) ? trip.flights : [],
+        accommodations: Array.isArray(trip.accommodations) ? trip.accommodations : [],
+        exchangeRecords: Array.isArray(trip.exchangeRecords) ? trip.exchangeRecords : [],
+        schedules: Array.isArray(trip.schedules) ? trip.schedules : [],
+        vouchers: Array.isArray(trip.vouchers) ? trip.vouchers : [],
+        expenses: Array.isArray(trip.expenses) ? trip.expenses : [],
+        taxFreePurchases: Array.isArray(trip.taxFreePurchases) ? trip.taxFreePurchases : [],
+        checklist: Array.isArray(trip.checklist) ? trip.checklist : []
+      };
+    };
+
+    // ------------------------------------------------------------------------
+    // 5. 애플리케이션 전역 상태 (State)
+    // ------------------------------------------------------------------------
+    const loadInitialTrips = () => {
+      try {
+        const saved = localStorage.getItem(LOCAL_STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed.map(migrateTripData);
+        }
+      } catch (e) {
+        console.warn("로컬 스토리지 읽기 오류:", e);
+      }
+      return INITIAL_TRIPS.map(migrateTripData);
+    };
+
+    const initialTrips = loadInitialTrips();
+    const state = {
+      user: null,
+      authReady: !auth,
+      syncStatus: auth ? "connecting" : "local",
+      trips: initialTrips,
+      activeTripId: initialTrips[0].id,
+      activeTab: "timeline",
+      selectedDay: 1,
+      scheduleFilter: "all",
+      simulateLiveMode: false,
+      stayFlightSubTab: "all",
+      shopSubTab: "expense",
+      isCoinHelperOpen: false,
+      coinTargetAmount: "",
+      coinPayTitle: "",
+      recordCoinToExpense: true,
+      isTripMenuOpen: false,
+      activeModal: null, // { type: string, data?: any }
+      tempVoucherImage: "",
+      exchangeMode: "add",
+      expenseCurrency: "JPY",
+      taxFreeAlsoExpense: true,
+      newChecklistCategory: "essential"
+    };
+
+    const getActiveTrip = () => state.trips.find((t) => t.id === state.activeTripId) || state.trips[0];
+
+    const persistTrips = async () => {
+      try {
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(state.trips));
+      } catch (e) {
+        console.warn("로컬 스토리지 저장 한도 경고:", e);
+      }
+
+      if (state.user && db) {
+        state.syncStatus = "saving";
+        renderHeader();
+        try {
+          const ref = doc(db, "artifacts", appId, "users", state.user.uid, "plannerData", "state");
+          await setDoc(ref, { trips: state.trips, updatedAt: Date.now() }, { merge: true });
+          state.syncStatus = "synced";
+          renderHeader();
+        } catch (err) {
+          console.error("클라우드 저장 실패:", err);
+          state.syncStatus = "error";
+          renderHeader();
+        }
+      }
+    };
+
+    const updateActiveTrip = (updater) => {
+      const current = getActiveTrip();
+      state.trips = state.trips.map((t) => (t.id === current.id ? updater(t) : t));
+      persistTrips();
+      renderApp();
+    };
+
+    // ------------------------------------------------------------------------
+    // 6. 토스트 & 클립보드 헬퍼
+    // ------------------------------------------------------------------------
+    let toastTimer = null;
+    window.showToast = (msg) => {
+      const box = document.getElementById("toast-box");
+      const txt = document.getElementById("toast-text");
+      if (!box || !txt) return;
+      txt.textContent = msg;
+      box.classList.remove("hidden");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => box.classList.add("hidden"), 3000);
+    };
+
+    window.hideToast = () => {
+      document.getElementById("toast-box")?.classList.add("hidden");
+    };
+
+    window.copyText = (text, label = "텍스트") => {
+      if (!text) return;
+      const textarea = document.createElement("textarea");
+      textarea.value = text;
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand("copy");
+      document.body.removeChild(textarea);
+      window.showToast(`${label} 복사 완료!`);
+    };
+
+    // ------------------------------------------------------------------------
+    // 7. Firebase Auth & Firestore 리스너 연결
+    // ------------------------------------------------------------------------
+    let unsubscribeSnapshot = null;
+
+    const attachFirestoreListener = (user) => {
+      if (unsubscribeSnapshot) {
+        unsubscribeSnapshot();
+        unsubscribeSnapshot = null;
+      }
+      if (!user || !db) return;
+
+      state.syncStatus = "connecting";
+      renderHeader();
+
+      const ref = doc(db, "artifacts", appId, "users", user.uid, "plannerData", "state");
+      unsubscribeSnapshot = onSnapshot(
+        ref,
+        (snap) => {
+          if (snap.exists()) {
+            const data = snap.data();
+            if (Array.isArray(data.trips) && data.trips.length > 0) {
+              state.trips = data.trips.map(migrateTripData);
+              if (!state.trips.some((t) => t.id === state.activeTripId)) {
+                state.activeTripId = state.trips[0].id;
+              }
+              try {
+                localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(state.trips));
+              } catch (e) {}
+            }
+            state.syncStatus = "synced";
+            renderApp();
+          } else {
+            setDoc(ref, { trips: state.trips, updatedAt: Date.now() }, { merge: true })
+              .then(() => {
+                state.syncStatus = "synced";
+                renderHeader();
+              })
+              .catch(() => {
+                state.syncStatus = "error";
+                renderHeader();
+              });
+          }
+        },
+        (err) => {
+          console.error("Firestore 구독 오류:", err);
+          state.syncStatus = "error";
+          renderHeader();
+        }
+      );
+    };
+
+    if (auth) {
+      (async () => {
+        try {
+          if (typeof __initial_auth_token !== "undefined" && __initial_auth_token) {
+            await signInWithCustomToken(auth, __initial_auth_token);
+          } else if (!auth.currentUser) {
+            await signInAnonymously(auth);
+          }
+        } catch (err) {
+          console.error("초기 인증 오류:", err);
+          state.syncStatus = "error";
+          renderHeader();
+        }
+      })();
+
+      onAuthStateChanged(auth, (u) => {
+        state.user = u;
+        state.authReady = true;
+        if (u) attachFirestoreListener(u);
+        renderApp();
+      });
+    }
+
+    // ------------------------------------------------------------------------
+    // 8. 전역 이벤트 액션 핸들러 (window 바인딩)
+    // ------------------------------------------------------------------------
+    window.toggleTripMenu = () => {
+      state.isTripMenuOpen = !state.isTripMenuOpen;
+      renderHeader();
+    };
+
+    window.selectTrip = (tripId) => {
+      state.activeTripId = tripId;
+      state.selectedDay = 1;
+      state.isTripMenuOpen = false;
+      renderApp();
+    };
+
+    window.setActiveTab = (tabId) => {
+      state.activeTab = tabId;
+      state.isTripMenuOpen = false;
+      renderApp();
+    };
+
+    window.openModal = (type, data = null) => {
+      state.isTripMenuOpen = false;
+      state.activeModal = { type, data };
+      if (type === "add_voucher") state.tempVoucherImage = "";
+      if (type === "exchange") state.exchangeMode = "add";
+      if (type === "add_expense") state.expenseCurrency = "JPY";
+      if (type === "add_taxfree") state.taxFreeAlsoExpense = true;
+      renderModal();
+    };
+
+    window.closeModal = () => {
+      state.activeModal = null;
+      renderModal();
+    };
+
+    // Google Auth 로그인 / 로그아웃
+    window.handleGoogleLogin = async () => {
+      if (!auth) {
+        window.showToast("클라우드 인증이 설정되지 않은 환경입니다.");
+        return;
+      }
+      try {
+        const provider = new GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: "select_account" });
+        const result = await signInWithPopup(auth, provider);
+        if (result?.user) {
+          window.closeModal();
+          window.showToast(`${result.user.displayName || result.user.email} 계정으로 연결되었습니다!`);
+        }
+      } catch (err) {
+        console.error("Google 로그인 오류:", err);
+        if (err?.code === "auth/popup-blocked") {
+          window.showToast("브라우저 팝업 차단을 해제해 주세요.");
+        } else if (err?.code === "auth/unauthorized-domain") {
+          window.showToast("미리보기 도메인에서는 팝업 로그인이 제한됩니다. JSON 백업을 이용해 주세요.");
+        } else if (err?.code !== "auth/popup-closed-by-user") {
+          window.showToast("Google 로그인 중 오류가 발생했습니다.");
+        }
+      }
+    };
+
+    window.handleGoogleLogout = async () => {
+      if (!auth) return;
+      try {
+        await signOut(auth);
+        await signInAnonymously(auth);
+        window.closeModal();
+        window.showToast("로그아웃되어 기본 기기 세션으로 전환되었습니다.");
+      } catch (err) {
+        window.showToast("로그아웃 처리 중 오류가 발생했습니다.");
+      }
+    };
+
+    // JSON 백업 내보내기 / 불러오기
+    window.handleExportJson = () => {
+      const blob = new Blob([JSON.stringify(state.trips, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `japan-travel-backup-${getTodayLocalDateStr()}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      window.showToast("여행 데이터 JSON 백업 파일이 다운로드되었습니다.");
+    };
+
+    window.handleImportJsonFile = (input) => {
+      const file = input.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        try {
+          const parsed = JSON.parse(ev.target.result);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            state.trips = parsed.map(migrateTripData);
+            state.activeTripId = state.trips[0].id;
+            persistTrips();
+            window.closeModal();
+            renderApp();
+            window.showToast(`${state.trips.length}개의 여행 데이터를 복원했습니다!`);
+          } else {
+            window.showToast("올바른 JSON 백업 형식이 아닙니다.");
+          }
+        } catch (err) {
+          window.showToast("JSON 파일을 읽는 중 오류가 발생했습니다.");
+        }
+      };
+      reader.readAsText(file);
+      input.value = "";
+    };
+
+    // 여행 생성 / 수정 / 삭제
+    window.submitCreateTrip = (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const title = String(fd.get("title") || "").trim();
+      const startDate = String(fd.get("startDate") || "");
+      const endDate = String(fd.get("endDate") || "");
+      const initJpy = Math.max(0, Number(fd.get("exchangedJpy")) || 0);
+      if (!title) return;
+
+      const start = parseLocalDate(startDate);
+      const end = parseLocalDate(endDate);
+      if (start && end && end < start) {
+        window.showToast("귀국일은 출발일보다 같거나 늦어야 합니다.");
+        return;
+      }
+      const diffDays = start && end ? Math.max(1, Math.round((end - start) / (1000 * 60 * 60 * 24)) + 1) : 4;
+      const currentTrip = getActiveTrip();
+      const inheritedRate = computeExchangeStats(currentTrip.exchangeRecords, currentTrip.baseCurrencyRate).avgRatePer100;
+
+      const created = {
+        id: createUid("trip"),
+        title,
+        startDate,
+        endDate,
+        totalDays: diffDays,
+        baseCurrencyRate: inheritedRate,
+        coinPouch: { ...DEFAULT_COIN_POUCH },
+        flights: [],
+        accommodations: [],
+        exchangeRecords:
+          initJpy > 0
+            ? [{ id: createUid("exc"), date: startDate || getTodayLocalDateStr(), jpyAmount: initJpy, krwPaid: Math.round((initJpy / 100) * inheritedRate), ratePer100: inheritedRate, memo: "초기 보유 엔화" }]
+            : [],
+        schedules: [],
+        vouchers: [],
+        expenses: [],
+        taxFreePurchases: [],
+        checklist: DEFAULT_CHECKLIST_TEMPLATE.map((c) => ({ ...c, id: createUid("chk"), checked: false }))
+      };
+
+      state.trips = [created, ...state.trips];
+      state.activeTripId = created.id;
+      state.selectedDay = 1;
+      persistTrips();
+      window.closeModal();
+      renderApp();
+      window.showToast(`'${created.title}' 여행이 생성되었습니다!`);
+    };
+
+    window.submitEditTrip = (e) => {
+      e.preventDefault();
+      const tripId = state.activeModal?.data?.id;
+      if (!tripId) return;
+      const fd = new FormData(e.target);
+      const title = String(fd.get("title") || "").trim();
+      const startDate = String(fd.get("startDate") || "");
+      const endDate = String(fd.get("endDate") || "");
+      if (!title) return;
+
+      const start = parseLocalDate(startDate);
+      const end = parseLocalDate(endDate);
+      if (start && end && end < start) {
+        window.showToast("귀국일은 출발일보다 같거나 늦어야 합니다.");
+        return;
+      }
+      const diffDays = start && end ? Math.max(1, Math.round((end - start) / (1000 * 60 * 60 * 24)) + 1) : 1;
+
+      state.trips = state.trips.map((t) => {
+        if (t.id !== tripId) return t;
+        const maxSchDay = (t.schedules || []).reduce((m, s) => Math.max(m, Number(s.day) || 1), 1);
+        const nextTotalDays = Math.max(diffDays, maxSchDay);
+        const adjustedEndDate = nextTotalDays > diffDays && startDate ? addDaysToDateStr(startDate, nextTotalDays - 1) : endDate;
+        return { ...t, title, startDate, endDate: adjustedEndDate, totalDays: nextTotalDays };
+      });
+      persistTrips();
+      window.closeModal();
+      renderApp();
+      window.showToast("여행 정보가 수정되었습니다.");
+    };
+
+    window.confirmDeleteTrip = (tripId) => {
+      if (state.trips.length <= 1) {
+        window.showToast("최소 1개의 여행은 유지해야 합니다.");
+        window.closeModal();
+        return;
+      }
+      const target = state.trips.find((t) => t.id === tripId);
+      state.trips = state.trips.filter((t) => t.id !== tripId);
+      if (state.activeTripId === tripId) {
+        state.activeTripId = state.trips[0].id;
+        state.selectedDay = 1;
+      }
+      persistTrips();
+      window.closeModal();
+      renderApp();
+      window.showToast(`'${target?.title || "여행"}'이(가) 삭제되었습니다.`);
+    };
+
+    // 일정 탭 액션
+    window.selectDay = (day) => {
+      state.selectedDay = day;
+      renderMain();
+    };
+
+    window.setScheduleFilter = (cat) => {
+      state.scheduleFilter = cat;
+      renderMain();
+    };
+
+    window.toggleSimulateLiveMode = () => {
+      state.simulateLiveMode = !state.simulateLiveMode;
+      renderMain();
+    };
+
+    window.handleAddDay = () => {
+      const trip = getActiveTrip();
+      const nextDay = (trip.totalDays || 1) + 1;
+      updateActiveTrip((t) => ({
+        ...t,
+        totalDays: nextDay,
+        endDate: t.startDate ? addDaysToDateStr(t.startDate, nextDay - 1) : addDaysToDateStr(t.endDate, 1)
+      }));
+      state.selectedDay = nextDay;
+      renderApp();
+      window.showToast(`Day ${nextDay}가 추가되고 귀국일이 하루 연장되었습니다.`);
+    };
+
+    window.requestDeleteDay = (dayNum) => {
+      const trip = getActiveTrip();
+      const count = (trip.schedules || []).filter((s) => s.day === dayNum).length;
+      if (count > 0) {
+        window.openModal("confirm_delete_day", { day: dayNum, count });
+      } else {
+        window.executeDeleteDay(dayNum);
+      }
+    };
+
+    window.executeDeleteDay = (dayNum) => {
+      const trip = getActiveTrip();
+      const currentTotal = trip.totalDays || 1;
+      if (currentTotal <= 1) {
+        window.showToast("최소 1일 이상의 일정은 유지해야 합니다.");
+        return;
+      }
+      const nextTotal = currentTotal - 1;
+      updateActiveTrip((t) => ({
+        ...t,
+        totalDays: nextTotal,
+        endDate: t.startDate ? addDaysToDateStr(t.startDate, nextTotal - 1) : addDaysToDateStr(t.endDate, -1),
+        schedules: (t.schedules || [])
+          .filter((s) => s.day !== dayNum)
+          .map((s) => (s.day > dayNum ? { ...s, day: s.day - 1 } : s))
+      }));
+      if (state.selectedDay > nextTotal) state.selectedDay = nextTotal;
+      window.closeModal();
+      renderApp();
+      window.showToast(`Day ${dayNum}가 삭제되고 여행 기간이 자동 조정되었습니다.`);
+    };
+
+    window.submitScheduleForm = (e, editId = null) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const title = String(fd.get("title") || "").trim();
+      if (!title) return;
+      const time = String(fd.get("time") || "12:00");
+      const category = String(fd.get("category") || "spot");
+      const travelTime = String(fd.get("travelTime") || "").trim();
+      const rawUrl = String(fd.get("googleMapsUrl") || "").trim();
+      const googleMapsUrl = rawUrl || buildGoogleMapsSearchUrl(title);
+      const memo = String(fd.get("memo") || "").trim();
+
+      if (editId) {
+        updateActiveTrip((t) => ({
+          ...t,
+          schedules: (t.schedules || []).map((s) =>
+            s.id === editId ? { ...s, time, title, category, travelTime, googleMapsUrl, memo } : s
+          )
+        }));
+        window.showToast("일정이 수정되었습니다.");
+      } else {
+        const item = {
+          id: createUid("sch"),
+          day: state.selectedDay,
+          time,
+          title,
+          category,
+          travelTime,
+          googleMapsUrl,
+          memo
+        };
+        updateActiveTrip((t) => ({ ...t, schedules: [...(t.schedules || []), item] }));
+        window.showToast(`Day ${state.selectedDay}에 '${title}' 일정이 추가되었습니다.`);
+      }
+      window.closeModal();
+    };
+
+    window.deleteSchedule = (id) => {
+      updateActiveTrip((t) => ({ ...t, schedules: (t.schedules || []).filter((s) => s.id !== id) }));
+      window.showToast("일정이 삭제되었습니다.");
+    };
+
+    // 숙소·항공 탭 액션
+    window.setStayFlightSubTab = (sub) => {
+      state.stayFlightSubTab = sub;
+      renderMain();
+    };
+
+    window.submitFlightForm = (e, editId = null) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const airline = String(fd.get("airline") || "").trim();
+      const flightNo = String(fd.get("flightNo") || "").trim().toUpperCase();
+      if (!airline && !flightNo) return;
+
+      const payload = {
+        type: String(fd.get("type") || "outbound"),
+        airline,
+        flightNo,
+        date: String(fd.get("date") || ""),
+        depAirport: String(fd.get("depAirport") || "").trim(),
+        depTime: String(fd.get("depTime") || ""),
+        arrAirport: String(fd.get("arrAirport") || "").trim(),
+        arrTime: String(fd.get("arrTime") || ""),
+        bookingRef: String(fd.get("bookingRef") || "").trim().toUpperCase(),
+        seat: String(fd.get("seat") || "").trim(),
+        memo: String(fd.get("memo") || "").trim()
+      };
+
+      if (editId) {
+        updateActiveTrip((t) => ({
+          ...t,
+          flights: (t.flights || []).map((f) => (f.id === editId ? { ...f, ...payload } : f))
+        }));
+        window.showToast("항공권 정보가 수정되었습니다.");
+      } else {
+        updateActiveTrip((t) => ({
+          ...t,
+          flights: [...(t.flights || []), { id: createUid("flt"), ...payload }]
+        }));
+        window.showToast("새 항공권이 등록되었습니다.");
+      }
+      window.closeModal();
+    };
+
+    window.deleteFlight = (id) => {
+      updateActiveTrip((t) => ({ ...t, flights: (t.flights || []).filter((f) => f.id !== id) }));
+      window.showToast("항공권 정보가 삭제되었습니다.");
+    };
+
+    window.submitAccommodationForm = (e, editId = null) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const name = String(fd.get("name") || "").trim();
+      if (!name) return;
+      const address = String(fd.get("address") || "").trim();
+      const rawUrl = String(fd.get("googleMapsUrl") || "").trim();
+
+      const payload = {
+        name,
+        checkInDate: String(fd.get("checkInDate") || ""),
+        checkInTime: String(fd.get("checkInTime") || "15:00"),
+        checkOutDate: String(fd.get("checkOutDate") || ""),
+        checkOutTime: String(fd.get("checkOutTime") || "11:00"),
+        bookingRef: String(fd.get("bookingRef") || "").trim(),
+        address,
+        phone: String(fd.get("phone") || "").trim(),
+        googleMapsUrl: rawUrl || buildGoogleMapsSearchUrl(name || address),
+        memo: String(fd.get("memo") || "").trim()
+      };
+
+      if (editId) {
+        updateActiveTrip((t) => ({
+          ...t,
+          accommodations: (t.accommodations || []).map((a) => (a.id === editId ? { ...a, ...payload } : a))
+        }));
+        window.showToast("숙소 정보가 수정되었습니다.");
+      } else {
+        updateActiveTrip((t) => ({
+          ...t,
+          accommodations: [...(t.accommodations || []), { id: createUid("acc"), ...payload }]
+        }));
+        window.showToast("새 숙소가 등록되었습니다.");
+      }
+      window.closeModal();
+    };
+
+    window.deleteAccommodation = (id) => {
+      updateActiveTrip((t) => ({ ...t, accommodations: (t.accommodations || []).filter((a) => a.id !== id) }));
+      window.showToast("숙소 정보가 삭제되었습니다.");
+    };
+
+    // 월렛·QR 탭 액션
+    window.handleVoucherImageChange = async (input) => {
+      const file = input.files?.[0];
+      if (!file) return;
+      try {
+        state.tempVoucherImage = await compressImageToDataUrl(file);
+        window.showToast("이미지가 고대비 스캔용으로 최적화되었습니다.");
+      } catch (err) {
+        window.showToast("이미지 처리 중 오류가 발생했습니다.");
+      }
+    };
+
+    window.submitVoucherForm = (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const title = String(fd.get("title") || "").trim();
+      if (!title) return;
+      const item = {
+        id: createUid("vou"),
+        title,
+        category: String(fd.get("category") || "qr"),
+        codeType: String(fd.get("codeType") || "qr"),
+        codeValue: String(fd.get("codeValue") || "").trim() || `JAPAN-PASS-${Date.now().toString().slice(-4)}`,
+        imageDataUrl: state.tempVoucherImage || "",
+        memo: String(fd.get("memo") || "").trim()
+      };
+      updateActiveTrip((t) => ({ ...t, vouchers: [item, ...(t.vouchers || [])] }));
+      state.tempVoucherImage = "";
+      window.closeModal();
+      window.showToast("오프라인 월렛에 바우처가 등록되었습니다.");
+    };
+
+    window.deleteVoucher = (id) => {
+      updateActiveTrip((t) => ({ ...t, vouchers: (t.vouchers || []).filter((v) => v.id !== id) }));
+      window.showToast("바우처가 삭제되었습니다.");
+    };
+
+    window.openDiscountCoupon = () => {
+      const trip = getActiveTrip();
+      const coupon = (trip.vouchers || []).find((v) => v.category === "coupon");
+      if (coupon) {
+        window.openModal("view_voucher", coupon);
+      } else {
+        window.setActiveTab("wallet");
+        window.showToast("월렛 탭에서 할인쿠폰 바코드를 등록해 보세요!");
+      }
+    };
+
+    // 쇼핑·지출 탭 액션
+    window.setShopSubTab = (sub) => {
+      state.shopSubTab = sub;
+      renderMain();
+    };
+
+    window.toggleCoinHelper = () => {
+      state.isCoinHelperOpen = !state.isCoinHelperOpen;
+      renderMain();
+    };
+
+    window.adjustCoinCount = (denom, delta) => {
+      updateActiveTrip((t) => {
+        const cur = Math.max(0, Number(t.coinPouch?.[denom]) || 0);
+        return {
+          ...t,
+          coinPouch: { ...DEFAULT_COIN_POUCH, ...(t.coinPouch || {}), [denom]: Math.max(0, cur + delta) }
+        };
+      });
+    };
+
+    window.updateCoinTarget = (val) => {
+      state.coinTargetAmount = val;
+      renderMain();
+    };
+
+    window.updateCoinPayTitle = (val) => {
+      state.coinPayTitle = val;
+    };
+
+    window.toggleRecordCoinExpense = (checked) => {
+      state.recordCoinToExpense = checked;
+    };
+
+    window.applyCoinPayment = () => {
+      const trip = getActiveTrip();
+      const amount = Math.round(Number(state.coinTargetAmount) || 0);
+      const sol = solveBestCoinPayment(amount, trip.coinPouch);
+      if (!sol?.plan) return;
+      const plan = sol.plan;
+
+      updateActiveTrip((t) => {
+        const nextPouch = { ...DEFAULT_COIN_POUCH, ...(t.coinPouch || {}) };
+        for (const d of COIN_DENOMINATIONS) {
+          nextPouch[d] = Math.max(0, (nextPouch[d] || 0) - (plan.coinsPaid?.[d] || 0) + (plan.changeCoins?.[d] || 0));
+        }
+        const nextExpenses =
+          state.recordCoinToExpense && amount > 0
+            ? [{ id: createUid("exp"), day: state.selectedDay, title: state.coinPayTitle.trim() || "편의점·소액 현금 결제 (동전 털기)", currency: "JPY", amount, paymentMethod: "cash", isTaxFree: false }, ...(t.expenses || [])]
+            : t.expenses || [];
+        return { ...t, coinPouch: nextPouch, expenses: nextExpenses };
+      });
+      state.coinTargetAmount = "";
+      state.coinPayTitle = "";
+      renderMain();
+      window.showToast(state.recordCoinToExpense ? "동전 지갑 잔액과 가계부 지출이 동시에 반영되었습니다!" : "동전 지갑 잔액이 업데이트되었습니다!");
+    };
+
+    window.setExchangeMode = (mode) => {
+      state.exchangeMode = mode;
+      renderModal();
+    };
+
+    window.syncExchangeInputs = (changedField) => {
+      const jpyEl = document.getElementById("exc-jpy");
+      const krwEl = document.getElementById("exc-krw");
+      const rateEl = document.getElementById("exc-rate");
+      if (!jpyEl || !krwEl || !rateEl) return;
+      const jpy = Number(jpyEl.value) || 0;
+      const krw = Number(krwEl.value) || 0;
+      const rate = Number(rateEl.value) || 905;
+
+      if (changedField === "jpy" && jpy > 0) {
+        krwEl.value = Math.round((jpy / 100) * rate);
+      } else if (changedField === "krw" && jpy > 0 && krw > 0) {
+        rateEl.value = ((krw / jpy) * 100).toFixed(2);
+      } else if (changedField === "rate" && jpy > 0 && rate > 0) {
+        krwEl.value = Math.round((jpy / 100) * rate);
+      }
+    };
+
+    window.submitExchangeForm = (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const jpy = Math.max(0, Number(fd.get("jpyAmount")) || 0);
+      const rate = Number(fd.get("ratePer100")) || 905;
+      const krw = Number(fd.get("krwPaid")) > 0 ? Math.round(Number(fd.get("krwPaid"))) : Math.round((jpy / 100) * rate);
+      if (jpy <= 0) return;
+
+      const rec = {
+        id: createUid("exc"),
+        date: getTodayLocalDateStr(),
+        jpyAmount: jpy,
+        krwPaid: krw,
+        ratePer100: Number(((krw / jpy) * 100).toFixed(2)),
+        memo: String(fd.get("memo") || "").trim() || (state.exchangeMode === "reset" ? "보유 엔화 재설정" : "엔화 환전")
+      };
+
+      updateActiveTrip((t) => {
+        const nextRecords = state.exchangeMode === "reset" ? [rec] : [rec, ...(t.exchangeRecords || [])];
+        const nextStats = computeExchangeStats(nextRecords, t.baseCurrencyRate);
+        return { ...t, baseCurrencyRate: nextStats.avgRatePer100, exchangeRecords: nextRecords };
+      });
+      window.closeModal();
+      window.showToast(state.exchangeMode === "reset" ? `보유 엔화가 ¥${jpy.toLocaleString()}로 재설정되었습니다.` : `¥${jpy.toLocaleString()} 환전 내역이 추가되었습니다!`);
+    };
+
+    window.deleteExchangeRecord = (id) => {
+      updateActiveTrip((t) => {
+        const nextRecords = (t.exchangeRecords || []).filter((r) => r.id !== id);
+        const nextStats = computeExchangeStats(nextRecords, t.baseCurrencyRate);
+        return { ...t, baseCurrencyRate: nextStats.avgRatePer100, exchangeRecords: nextRecords };
+      });
+      if (state.activeModal?.type === "exchange_list") renderModal();
+      window.showToast("환전 기록이 삭제되었습니다.");
+    };
+
+    window.setExpenseCurrency = (curr) => {
+      state.expenseCurrency = curr;
+      renderModal();
+    };
+
+    window.submitExpenseForm = (e, editId = null) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const title = String(fd.get("title") || "").trim();
+      const amount = Math.max(0, Number(fd.get("amount")) || 0);
+      if (!title || amount <= 0) return;
+
+      const day = Number(fd.get("day"));
+      const currency = editId ? state.activeModal.data.currency : state.expenseCurrency;
+      const paymentMethod = currency === "KRW" ? "krw_card" : String(fd.get("paymentMethod") || "card");
+      const isTaxFree = currency === "JPY" ? fd.get("isTaxFree") === "on" : false;
+
+      if (editId) {
+        updateActiveTrip((t) => ({
+          ...t,
+          expenses: (t.expenses || []).map((exp) =>
+            exp.id === editId ? { ...exp, day, title, amount, paymentMethod, isTaxFree } : exp
+          )
+        }));
+        window.showToast("지출 내역이 수정되었습니다.");
+      } else {
+        updateActiveTrip((t) => ({
+          ...t,
+          expenses: [{ id: createUid("exp"), day, title, currency, amount, paymentMethod, isTaxFree }, ...(t.expenses || [])]
+        }));
+        window.showToast("가계부에 지출이 기록되었습니다.");
+      }
+      window.closeModal();
+    };
+
+    window.deleteExpense = (id) => {
+      updateActiveTrip((t) => ({ ...t, expenses: (t.expenses || []).filter((e) => e.id !== id) }));
+      window.showToast("지출 내역이 삭제되었습니다.");
+    };
+
+    window.toggleTaxFreeAlsoExpense = (checked) => {
+      state.taxFreeAlsoExpense = checked;
+      renderModal();
+    };
+
+    window.submitTaxFreeForm = (e, editId = null) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const name = String(fd.get("name") || "").trim();
+      const amountJpy = Math.max(0, Number(fd.get("amountJpy")) || 0);
+      if (!name || amountJpy <= 0) return;
+
+      const store = String(fd.get("store") || "").trim() || "일본 면세 매장";
+      const type = String(fd.get("type") || "consumable");
+      const memo = String(fd.get("memo") || "").trim();
+
+      if (editId) {
+        updateActiveTrip((t) => ({
+          ...t,
+          taxFreePurchases: (t.taxFreePurchases || []).map((item) =>
+            item.id === editId ? { ...item, store, name, type, amountJpy, memo } : item
+          )
+        }));
+        window.showToast("면세품 정보가 수정되었습니다.");
+      } else {
+        const tfItem = { id: createUid("tf"), store, name, type, amountJpy, checked: false, memo };
+        const alsoExp = state.taxFreeAlsoExpense;
+        const pm = String(fd.get("paymentMethod") || "card");
+
+        updateActiveTrip((t) => ({
+          ...t,
+          taxFreePurchases: [tfItem, ...(t.taxFreePurchases || [])],
+          expenses: alsoExp
+            ? [{ id: createUid("exp"), day: state.selectedDay, title: `[면세] ${store} - ${name}`, currency: "JPY", amount: amountJpy, paymentMethod: pm, isTaxFree: true }, ...(t.expenses || [])]
+            : t.expenses || []
+        }));
+        window.showToast(alsoExp ? "면세품 목록과 가계부 지출에 동시에 등록되었습니다!" : "면세품 구매목록에 추가되었습니다.");
+      }
+      window.closeModal();
+    };
+
+    window.toggleTaxFreeCheck = (id) => {
+      updateActiveTrip((t) => ({
+        ...t,
+        taxFreePurchases: (t.taxFreePurchases || []).map((item) =>
+          item.id === id ? { ...item, checked: !item.checked } : item
+        )
+      }));
+    };
+
+    window.deleteTaxFreeItem = (id) => {
+      updateActiveTrip((t) => ({
+        ...t,
+        taxFreePurchases: (t.taxFreePurchases || []).filter((item) => item.id !== id)
+      }));
+      window.showToast("면세품 항목이 삭제되었습니다.");
+    };
+
+    // 치트시트 탭 액션
+    window.submitChecklistForm = (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const text = String(fd.get("text") || "").trim();
+      const category = String(fd.get("category") || "essential");
+      if (!text) return;
+      state.newChecklistCategory = category;
+      updateActiveTrip((t) => ({
+        ...t,
+        checklist: [...(t.checklist || []), { id: createUid("chk"), category, text, checked: false }]
+      }));
+      window.showToast("준비물이 추가되었습니다.");
+    };
+
+    window.toggleChecklist = (id) => {
+      updateActiveTrip((t) => ({
+        ...t,
+        checklist: (t.checklist || []).map((c) => (c.id === id ? { ...c, checked: !c.checked } : c))
+      }));
+    };
+
+    window.deleteChecklist = (id) => {
+      updateActiveTrip((t) => ({
+        ...t,
+        checklist: (t.checklist || []).filter((c) => c.id !== id)
+      }));
+    };
+
+    // 빠른 환율 계산기 양방향 동기화
+    window.syncQuickRateCalc = (source, avgRate) => {
+      const jpyEl = document.getElementById("quick-jpy");
+      const krwEl = document.getElementById("quick-krw");
+      if (!jpyEl || !krwEl) return;
+      if (source === "jpy") {
+        const jpy = Number(jpyEl.value) || 0;
+        krwEl.value = jpy > 0 ? Math.round((jpy / 100) * avgRate) : "";
+      } else {
+        const krw = Number(krwEl.value) || 0;
+        jpyEl.value = krw > 0 ? Math.round((krw / avgRate) * 100) : "";
+      }
+    };
+
+    window.setQuickJpyPreset = (amount, avgRate) => {
+      const jpyEl = document.getElementById("quick-jpy");
+      const krwEl = document.getElementById("quick-krw");
+      if (jpyEl && krwEl) {
+        jpyEl.value = amount;
+        krwEl.value = Math.round((amount / 100) * avgRate);
+      }
+    };
+
+    // ------------------------------------------------------------------------
+    // 9. 렌더링 엔진 (Header, Main, Nav, Modal)
+    // ------------------------------------------------------------------------
+    function renderHeader() {
+      const headerEl = document.getElementById("app-header");
+      if (!headerEl) return;
+      const trip = getActiveTrip();
+      const exStats = computeExchangeStats(trip.exchangeRecords, trip.baseCurrencyRate);
+      const isGoogleUser = state.user && !state.user.isAnonymous;
+
+      const dotClass =
+        state.syncStatus === "synced"
+          ? "bg-emerald-500"
+          : state.syncStatus === "saving" || state.syncStatus === "connecting"
+            ? "bg-amber-400 animate-pulse"
+            : state.syncStatus === "local"
+              ? "bg-sky-500"
+              : "bg-rose-500";
+
+      const tripMenuHtml = state.isTripMenuOpen
+        ? `
+          <div class="absolute left-0 mt-2 w-80 bg-white rounded-2xl shadow-2xl border border-slate-200 p-2 z-40 space-y-1">
+            <div class="px-3 py-1.5 text-[11px] font-bold text-slate-400">
+              내 일본 여행 목록 (${state.trips.length}개)
+            </div>
+            ${state.trips
+              .map(
+                (t) => `
+              <div class="flex items-center justify-between gap-1 px-2.5 py-2 rounded-xl transition ${
+                t.id === trip.id ? "bg-indigo-50 text-indigo-800" : "hover:bg-slate-50 text-slate-700"
+              }">
+                <button type="button" onclick="selectTrip('${t.id}')" class="flex-1 min-w-0 text-left">
+                  <div class="font-bold text-xs truncate flex items-center gap-1.5">
+                    <span>${escapeHtml(t.title)}</span>
+                    ${t.id === trip.id ? `<i data-lucide="check" class="w-3.5 h-3.5 text-indigo-600 shrink-0"></i>` : ""}
+                  </div>
+                  <div class="text-[10px] text-slate-400">${escapeHtml(t.startDate)} ~ ${escapeHtml(t.endDate)} (${t.totalDays}일)</div>
+                </button>
+                <div class="flex items-center gap-1 shrink-0">
+                  <button type="button" onclick='openModal("edit_trip", ${JSON.stringify({ id: t.id, title: t.title, startDate: t.startDate, endDate: t.endDate })})' class="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-white transition" title="수정">
+                    <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
+                  </button>
+                  ${
+                    state.trips.length > 1
+                      ? `<button type="button" onclick='openModal("delete_trip", ${JSON.stringify({ id: t.id, title: t.title })})' class="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-white transition" title="삭제">
+                          <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                        </button>`
+                      : ""
+                  }
+                </div>
+              </div>
+            `
+              )
+              .join("")}
+            <div class="border-t border-slate-100 pt-1 mt-1">
+              <button type="button" onclick="openModal('new_trip')" class="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 transition">
+                <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+                새 일본 여행 만들기
+              </button>
+            </div>
+          </div>
+        `
+        : "";
+
+      headerEl.innerHTML = `
+        <div class="flex items-center justify-between gap-2">
+          <div class="relative flex-1 min-w-0">
+            <button type="button" onclick="toggleTripMenu()" class="flex items-center gap-2.5 text-left w-full group">
+              <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-rose-600 to-indigo-700 text-white font-black text-base flex items-center justify-center shadow-sm shrink-0">
+                J
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1">
+                  <span class="font-extrabold text-sm text-slate-900 truncate">${escapeHtml(trip.title)}</span>
+                  <i data-lucide="chevron-down" class="w-4 h-4 text-slate-500 shrink-0 group-hover:text-slate-800 transition"></i>
+                </div>
+                <p class="text-[11px] text-slate-500 font-medium truncate">
+                  ${escapeHtml(trip.startDate)} ~ ${escapeHtml(trip.endDate)} (${trip.totalDays}일)
+                </p>
+              </div>
+            </button>
+            ${tripMenuHtml}
+          </div>
+
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button type="button" onclick="openModal('rate_calc')" class="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold flex items-center gap-1 transition" title="원터치 엔화 환율 계산기">
+              <span class="text-emerald-400">¥</span>
+              <span>${Math.round(exStats.avgRatePer100)}원</span>
+            </button>
+            <button type="button" onclick="openModal('account_sync')" class="px-2.5 py-1.5 rounded-xl border text-xs font-extrabold flex items-center gap-1.5 transition ${
+              isGoogleUser
+                ? "bg-indigo-50 border-indigo-200 text-indigo-700 hover:bg-indigo-100"
+                : "bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200"
+            }" title="Google 로그인 및 백업">
+              <span class="w-2 h-2 rounded-full ${dotClass}"></span>
+              ${
+                isGoogleUser && state.user.photoURL
+                  ? `<img src="${escapeHtml(state.user.photoURL)}" alt="프로필" class="w-4 h-4 rounded-full object-cover" />`
+                  : `<i data-lucide="cloud" class="w-3.5 h-3.5"></i>`
+              }
+              <span class="hidden sm:inline">${isGoogleUser ? "Google 동기화" : "동기화"}</span>
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderTimelineTab(trip) {
+      if (state.selectedDay > (trip.totalDays || 1)) state.selectedDay = 1;
+      const dayNumbers = Array.from({ length: trip.totalDays || 1 }, (_, i) => i + 1);
+      const selectedDateStr = trip.startDate ? addDaysToDateStr(trip.startDate, state.selectedDay - 1) : "";
+      const isToday = selectedDateStr === getTodayLocalDateStr();
+      const isLiveActive = isToday || state.simulateLiveMode;
+
+      const chronoList = (trip.schedules || [])
+        .filter((s) => s.day === state.selectedDay)
+        .sort((a, b) => (a.time || "").localeCompare(b.time || ""));
+
+      const now = new Date();
+      const nowMins = now.getHours() * 60 + now.getMinutes();
+      let nowId = null;
+      let nextId = null;
+      let nextMinsLeft = null;
+      const completedIds = new Set();
+
+      if (isLiveActive && chronoList.length > 0) {
+        const withMins = chronoList.map((s) => ({ ...s, mins: timeStrToMinutes(s.time) }));
+        for (let i = 0; i < withMins.length; i++) {
+          const curr = withMins[i];
+          const next = withMins[i + 1];
+          if (curr.mins === null) continue;
+          if (curr.mins <= nowMins) {
+            const endBound = next && next.mins !== null ? next.mins : curr.mins + 120;
+            if (nowMins < endBound) nowId = curr.id;
+            else completedIds.add(curr.id);
+          } else if (!nextId) {
+            nextId = curr.id;
+            nextMinsLeft = curr.mins - nowMins;
+          }
+        }
+      }
+
+      const spotlightItem = isLiveActive ? chronoList.find((s) => s.id === (nextId || nowId)) : null;
+      const filteredList = chronoList.filter((s) => (state.scheduleFilter === "all" ? true : s.category === state.scheduleFilter));
+      const lastItem = chronoList[chronoList.length - 1];
+      const suggestedTime = lastItem ? suggestNextTime(lastItem.time, 2) : "10:00";
+
+      return `
+        <div class="space-y-4">
+          <div class="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+            ${dayNumbers
+              .map(
+                (d) => `
+              <button type="button" onclick="selectDay(${d})" class="px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap transition ${
+                state.selectedDay === d
+                  ? "bg-slate-900 text-white shadow-sm"
+                  : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-100"
+              }">Day ${d}</button>
+            `
+              )
+              .join("")}
+            <button type="button" onclick="handleAddDay()" class="px-3 py-2 rounded-xl text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 whitespace-nowrap flex items-center gap-1">
+              <i data-lucide="plus" class="w-3.5 h-3.5"></i> Day 추가
+            </button>
+          </div>
+
+          <div class="bg-white px-3.5 py-2.5 rounded-2xl border border-slate-200 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <i data-lucide="calendar" class="w-4 h-4 text-indigo-600 shrink-0"></i>
+                <div class="min-w-0">
+                  <span class="text-xs font-extrabold text-slate-900">Day ${state.selectedDay} 타임라인 (${filteredList.length}개)</span>
+                  ${selectedDateStr ? `<span class="text-[11px] text-slate-400 font-semibold ml-1.5">${escapeHtml(selectedDateStr)}</span>` : ""}
+                </div>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                ${
+                  !isToday
+                    ? `<button type="button" onclick="toggleSimulateLiveMode()" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-extrabold border transition ${
+                        state.simulateLiveMode ? "bg-indigo-600 text-white border-indigo-600" : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                      }">
+                        <i data-lucide="sparkles" class="w-3 h-3"></i>
+                        ${state.simulateLiveMode ? "현지모드 ON" : "현지모드"}
+                      </button>`
+                    : ""
+                }
+                ${
+                  trip.totalDays > 1
+                    ? `<button type="button" onclick="requestDeleteDay(${state.selectedDay})" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-[11px] font-bold transition">
+                        <i data-lucide="trash-2" class="w-3 h-3"></i> 삭제
+                      </button>`
+                    : ""
+                }
+              </div>
+            </div>
+
+            ${
+              spotlightItem
+                ? `<div class="bg-gradient-to-r from-indigo-600 to-slate-900 text-white rounded-xl p-3 flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                      <div class="flex items-center gap-1.5">
+                        <span class="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-emerald-400 text-slate-950">
+                          ${
+                            nowId === spotlightItem.id
+                              ? "NOW · 진행 중"
+                              : `NEXT · ${
+                                  nextMinsLeft !== null
+                                    ? nextMinsLeft >= 60
+                                      ? `${Math.floor(nextMinsLeft / 60)}시간 ${nextMinsLeft % 60}분 후`
+                                      : `${nextMinsLeft}분 후`
+                                    : "곧 시작"
+                                }`
+                          }
+                        </span>
+                        <span class="text-[11px] font-bold text-indigo-200">${escapeHtml(spotlightItem.time)}</span>
+                      </div>
+                      <p class="text-xs font-extrabold truncate mt-1">${escapeHtml(spotlightItem.title)}</p>
+                    </div>
+                    <a href="${escapeHtml(spotlightItem.googleMapsUrl)}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1.5 rounded-lg bg-white text-slate-900 text-[11px] font-extrabold flex items-center gap-1 shrink-0">
+                      <i data-lucide="map-pin" class="w-3 h-3 text-indigo-600"></i> 지도
+                    </a>
+                  </div>`
+                : ""
+            }
+          </div>
+
+          <div class="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+            <button type="button" onclick="setScheduleFilter('all')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap ${
+              state.scheduleFilter === "all" ? "bg-slate-800 text-white" : "bg-white text-slate-500 border border-slate-200"
+            }">전체</button>
+            ${Object.entries(CATEGORY_META)
+              .map(
+                ([k, m]) => `
+              <button type="button" onclick="setScheduleFilter('${k}')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap ${
+                state.scheduleFilter === k ? "bg-slate-800 text-white" : "bg-white text-slate-500 border border-slate-200"
+              }">${m.label}</button>
+            `
+              )
+              .join("")}
+          </div>
+
+          ${
+            filteredList.length === 0
+              ? `<div class="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center space-y-2">
+                  <p class="text-sm font-bold text-slate-700">Day ${state.selectedDay}에 등록된 일정이 없습니다</p>
+                  <p class="text-xs text-slate-400">아래 버튼을 눌러 맛집, 교통, 관광지를 추가해 보세요.</p>
+                </div>`
+              : `<div class="space-y-2.5">
+                  ${filteredList
+                    .map((item) => {
+                      const cat = CATEGORY_META[item.category] || CATEGORY_META.spot;
+                      const chronoIdx = chronoList.findIndex((s) => s.id === item.id);
+                      const prevItem = chronoIdx > 0 ? chronoList[chronoIdx - 1] : null;
+                      const directionsUrl = prevItem ? buildDirectionsUrl(prevItem, item) : null;
+                      const isNow = nowId === item.id;
+                      const isNext = nextId === item.id;
+                      const isDone = completedIds.has(item.id);
+
+                      return `
+                        ${
+                          prevItem && item.travelTime
+                            ? `<div class="flex items-center gap-1.5 px-3 py-1.5 mx-2 rounded-xl bg-slate-200/60 border border-slate-200/80 text-[11px] text-slate-600 font-bold">
+                                <i data-lucide="clock" class="w-3.5 h-3.5 text-indigo-600 shrink-0"></i>
+                                <span class="truncate">이동 시간: ${escapeHtml(item.travelTime)}</span>
+                              </div>`
+                            : ""
+                        }
+                        <div class="bg-white rounded-2xl p-4 shadow-sm space-y-2.5 transition ${
+                          isNow
+                            ? "border-2 border-emerald-500 ring-2 ring-emerald-500/15"
+                            : isNext
+                              ? "border-2 border-indigo-500 ring-2 ring-indigo-500/15"
+                              : isDone
+                                ? "border border-slate-200 opacity-70"
+                                : "border border-slate-200"
+                        }">
+                          <div class="flex items-start justify-between gap-2">
+                            <div class="space-y-1 min-w-0">
+                              <div class="flex items-center gap-1.5 flex-wrap">
+                                ${isNow ? `<span class="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-emerald-500 text-white animate-pulse">NOW · 진행 중</span>` : ""}
+                                ${isNext ? `<span class="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-indigo-600 text-white">NEXT · 다음 일정</span>` : ""}
+                                <span class="text-xs font-extrabold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-md">${escapeHtml(item.time)}</span>
+                                <span class="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md border ${cat.badge}">
+                                  <i data-lucide="${cat.icon}" class="w-3 h-3"></i>
+                                  ${cat.label}
+                                </span>
+                              </div>
+                              <h3 class="font-extrabold text-base text-slate-900 leading-snug">${escapeHtml(item.title)}</h3>
+                            </div>
+                            <div class="flex items-center gap-1 shrink-0">
+                              <button type="button" onclick='openModal("edit_schedule", ${JSON.stringify(item)})' class="p-1.5 text-slate-400 hover:text-indigo-600 rounded-lg transition" title="수정">
+                                <i data-lucide="edit-3" class="w-4 h-4"></i>
+                              </button>
+                              <button type="button" onclick="deleteSchedule('${item.id}')" class="p-1.5 text-slate-400 hover:text-rose-500 rounded-lg transition" title="삭제">
+                                <i data-lucide="trash-2" class="w-4 h-4"></i>
+                              </button>
+                            </div>
+                          </div>
+                          ${item.memo ? `<p class="text-xs text-slate-600 bg-slate-50 px-3 py-2 rounded-xl border border-slate-100 leading-relaxed">${escapeHtml(item.memo)}</p>` : ""}
+                          <div class="pt-1 flex items-center justify-end gap-2 flex-wrap">
+                            ${
+                              directionsUrl
+                                ? `<a href="${escapeHtml(directionsUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition">
+                                    <i data-lucide="navigation" class="w-3.5 h-3.5 text-indigo-600"></i> 경로 보기
+                                  </a>`
+                                : ""
+                            }
+                            <a href="${escapeHtml(item.googleMapsUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition">
+                              <i data-lucide="map-pin" class="w-3.5 h-3.5"></i> 구글 맵 열기
+                              <i data-lucide="external-link" class="w-3 h-3 opacity-80"></i>
+                            </a>
+                          </div>
+                        </div>
+                      `;
+                    })
+                    .join("")}
+                </div>`
+          }
+
+          <button type="button" onclick='openModal("add_schedule", { suggestedTime: "${suggestedTime}" })' class="w-full py-3.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm transition">
+            <i data-lucide="plus" class="w-4 h-4"></i>
+            Day ${state.selectedDay} 새 일정 추가하기
+          </button>
+        </div>
+      `;
+    }
+
+    function renderStayFlightTab(trip) {
+      const flights = trip.flights || [];
+      const accs = trip.accommodations || [];
+      const sub = state.stayFlightSubTab;
+
+      return `
+        <div class="space-y-4">
+          <div class="bg-slate-900 text-white rounded-2xl p-4 flex items-center justify-between gap-2">
+            <div>
+              <span class="text-[11px] font-bold text-indigo-300">FLIGHTS & STAYS · 예약 관리</span>
+              <h2 class="text-base font-extrabold mt-0.5">항공권 · 숙소 통합 보드</h2>
+              <p class="text-xs text-slate-300 mt-0.5">항공 ${flights.length}건 · 숙소 ${accs.length}곳 등록됨</p>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" onclick="openModal('add_flight')" class="px-2.5 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-600 text-white text-[11px] font-extrabold flex items-center gap-1">
+                <i data-lucide="plane" class="w-3.5 h-3.5"></i> +항공
+              </button>
+              <button type="button" onclick="openModal('add_acc')" class="px-2.5 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-900 text-[11px] font-extrabold flex items-center gap-1">
+                <i data-lucide="building-2" class="w-3.5 h-3.5"></i> +숙소
+              </button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-3 gap-1.5 bg-slate-200/80 p-1 rounded-2xl">
+            ${[
+              { id: "all", label: "전체 보기" },
+              { id: "flight", label: `항공권 (${flights.length})` },
+              { id: "stay", label: `숙소 (${accs.length})` }
+            ]
+              .map(
+                (f) => `
+              <button type="button" onclick="setStayFlightSubTab('${f.id}')" class="py-2 rounded-xl text-xs font-extrabold transition ${
+                sub === f.id ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
+              }">${f.label}</button>
+            `
+              )
+              .join("")}
+          </div>
+
+          ${
+            sub === "all" || sub === "flight"
+              ? `<section class="space-y-2.5">
+                  <div class="flex items-center justify-between px-1">
+                    <h3 class="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                      <i data-lucide="plane" class="w-4 h-4 text-indigo-600"></i> 항공권 예약 정보
+                    </h3>
+                    <button type="button" onclick="openModal('add_flight')" class="text-[11px] font-extrabold text-indigo-600 hover:underline">+ 항공편 추가</button>
+                  </div>
+                  ${
+                    flights.length === 0
+                      ? `<div class="bg-white rounded-2xl border border-dashed border-slate-300 p-6 text-center space-y-2">
+                          <p class="text-xs font-bold text-slate-600">등록된 항공권이 없습니다</p>
+                          <button type="button" onclick="openModal('add_flight')" class="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-extrabold">출국·귀국 항공권 등록하기</button>
+                        </div>`
+                      : `<div class="space-y-3">
+                          ${flights
+                            .map((flt) => {
+                              const fm = FLIGHT_TYPES[flt.type] || FLIGHT_TYPES.outbound;
+                              return `
+                                <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
+                                  <div class="flex items-start justify-between gap-2">
+                                    <div class="space-y-1">
+                                      <div class="flex items-center gap-1.5 flex-wrap">
+                                        <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-md border ${fm.badge}">${fm.label}</span>
+                                        ${flt.date ? `<span class="text-[11px] font-bold text-slate-500">${escapeHtml(flt.date)}</span>` : ""}
+                                      </div>
+                                      <h4 class="text-sm font-black text-slate-900">${escapeHtml(flt.airline)} ${escapeHtml(flt.flightNo)}</h4>
+                                    </div>
+                                    <div class="flex items-center gap-1 shrink-0">
+                                      <button type="button" onclick='openModal("edit_flight", ${JSON.stringify(flt)})' class="p-1.5 text-slate-400 hover:text-indigo-600"><i data-lucide="edit-3" class="w-4 h-4"></i></button>
+                                      <button type="button" onclick="deleteFlight('${flt.id}')" class="p-1.5 text-slate-400 hover:text-rose-500"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                                    </div>
+                                  </div>
+                                  <div class="bg-slate-50 rounded-xl p-3 border border-slate-200/80 grid grid-cols-3 items-center text-center">
+                                    <div>
+                                      <div class="text-base font-black text-slate-900">${escapeHtml(flt.depTime || "--:--")}</div>
+                                      <div class="text-[11px] font-bold text-slate-600 truncate">${escapeHtml(flt.depAirport || "출발지")}</div>
+                                    </div>
+                                    <div class="flex flex-col items-center justify-center">
+                                      <i data-lucide="plane" class="w-4 h-4 text-indigo-600"></i>
+                                      <div class="w-12 h-[1px] bg-slate-300 my-1"></div>
+                                      <span class="text-[10px] font-mono font-bold text-slate-400">${escapeHtml(flt.flightNo || "FLIGHT")}</span>
+                                    </div>
+                                    <div>
+                                      <div class="text-base font-black text-slate-900">${escapeHtml(flt.arrTime || "--:--")}</div>
+                                      <div class="text-[11px] font-bold text-slate-600 truncate">${escapeHtml(flt.arrAirport || "도착지")}</div>
+                                    </div>
+                                  </div>
+                                  <div class="flex items-center justify-between gap-2 flex-wrap">
+                                    ${
+                                      flt.bookingRef
+                                        ? `<button type="button" onclick="copyText('${escapeHtml(flt.bookingRef)}', '항공 예약번호')" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-extrabold transition">
+                                            <i data-lucide="ticket" class="w-3.5 h-3.5"></i> 예약번호: <span class="font-mono">${escapeHtml(flt.bookingRef)}</span> <i data-lucide="copy" class="w-3 h-3 opacity-70"></i>
+                                          </button>`
+                                        : `<span class="text-[11px] text-slate-400">예약번호 미입력</span>`
+                                    }
+                                    ${flt.seat ? `<span class="text-[11px] font-bold text-slate-600 bg-slate-100 px-2.5 py-1 rounded-lg">${escapeHtml(flt.seat)}</span>` : ""}
+                                  </div>
+                                  ${flt.memo ? `<p class="text-xs text-slate-600 bg-slate-50 px-3 py-2 rounded-xl border border-slate-100">${escapeHtml(flt.memo)}</p>` : ""}
+                                </div>
+                              `;
+                            })
+                            .join("")}
+                        </div>`
+                  }
+                </section>`
+              : ""
+          }
+
+          ${
+            sub === "all" || sub === "stay"
+              ? `<section class="space-y-2.5">
+                  <div class="flex items-center justify-between px-1">
+                    <h3 class="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                      <i data-lucide="building-2" class="w-4 h-4 text-purple-600"></i> 숙소 예약 정보
+                    </h3>
+                    <button type="button" onclick="openModal('add_acc')" class="text-[11px] font-extrabold text-purple-600 hover:underline">+ 숙소 추가</button>
+                  </div>
+                  ${
+                    accs.length === 0
+                      ? `<div class="bg-white rounded-2xl border border-dashed border-slate-300 p-6 text-center space-y-2">
+                          <p class="text-xs font-bold text-slate-600">등록된 숙소가 없습니다</p>
+                          <button type="button" onclick="openModal('add_acc')" class="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-extrabold">호텔·료칸 숙소 등록하기</button>
+                        </div>`
+                      : `<div class="space-y-3">
+                          ${accs
+                            .map(
+                              (acc) => `
+                            <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
+                              <div class="flex items-start justify-between gap-2">
+                                <div class="min-w-0">
+                                  <span class="inline-block text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-purple-50 text-purple-700 border border-purple-200 mb-1">ACCOMMODATION</span>
+                                  <h4 class="text-sm font-black text-slate-900 leading-snug">${escapeHtml(acc.name)}</h4>
+                                </div>
+                                <div class="flex items-center gap-1 shrink-0">
+                                  <button type="button" onclick='openModal("edit_acc", ${JSON.stringify(acc)})' class="p-1.5 text-slate-400 hover:text-indigo-600"><i data-lucide="edit-3" class="w-4 h-4"></i></button>
+                                  <button type="button" onclick="deleteAccommodation('${acc.id}')" class="p-1.5 text-slate-400 hover:text-rose-500"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                                </div>
+                              </div>
+                              <div class="grid grid-cols-2 gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-200/80">
+                                <div>
+                                  <span class="text-[10px] font-bold text-slate-400 block">체크인 (IN)</span>
+                                  <span class="text-xs font-extrabold text-slate-900">${escapeHtml(acc.checkInDate || "-")} ${escapeHtml(acc.checkInTime || "")}</span>
+                                </div>
+                                <div>
+                                  <span class="text-[10px] font-bold text-slate-400 block">체크아웃 (OUT)</span>
+                                  <span class="text-xs font-extrabold text-slate-900">${escapeHtml(acc.checkOutDate || "-")} ${escapeHtml(acc.checkOutTime || "")}</span>
+                                </div>
+                              </div>
+                              <div class="space-y-1.5">
+                                ${
+                                  acc.bookingRef
+                                    ? `<button type="button" onclick="copyText('${escapeHtml(acc.bookingRef)}', '숙소 예약번호')" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-700 text-xs font-extrabold transition">
+                                        예약번호: <span class="font-mono">${escapeHtml(acc.bookingRef)}</span> <i data-lucide="copy" class="w-3 h-3 opacity-70"></i>
+                                      </button>`
+                                    : ""
+                                }
+                                ${acc.address ? `<p class="text-xs font-semibold text-slate-700 leading-relaxed">${escapeHtml(acc.address)}</p>` : ""}
+                                ${acc.phone ? `<p class="text-[11px] font-mono text-slate-500">TEL: ${escapeHtml(acc.phone)}</p>` : ""}
+                              </div>
+                              ${acc.memo ? `<p class="text-xs text-slate-600 bg-slate-50 px-3 py-2 rounded-xl border border-slate-100">${escapeHtml(acc.memo)}</p>` : ""}
+                              <div class="flex items-center gap-1.5 pt-1 flex-wrap">
+                                <a href="${escapeHtml(acc.googleMapsUrl || buildGoogleMapsSearchUrl(acc.name || acc.address))}" target="_blank" rel="noopener noreferrer" class="flex-1 py-2 px-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold flex items-center justify-center gap-1">
+                                  <i data-lucide="map-pin" class="w-3.5 h-3.5"></i> 구글 맵
+                                </a>
+                                ${
+                                  acc.address
+                                    ? `<button type="button" onclick="copyText('${escapeHtml(acc.address)}', '숙소 주소')" class="py-2 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold flex items-center justify-center gap-1">
+                                        <i data-lucide="copy" class="w-3.5 h-3.5"></i> 주소복사
+                                      </button>
+                                      <button type="button" onclick='openModal("taxi_card", ${JSON.stringify(acc)})' class="py-2 px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold flex items-center justify-center gap-1">
+                                        <i data-lucide="maximize-2" class="w-3.5 h-3.5"></i> 택시제시
+                                      </button>`
+                                    : ""
+                                }
+                              </div>
+                            </div>
+                          `
+                            )
+                            .join("")}
+                        </div>`
+                  }
+                </section>`
+              : ""
+          }
+        </div>
+      `;
+    }
+
+    function renderWalletTab(trip) {
+      const vouchers = trip.vouchers || [];
+      return `
+        <div class="space-y-4">
+          <div class="bg-slate-900 text-white rounded-2xl p-4 flex items-center justify-between">
+            <div>
+              <span class="text-[11px] font-bold text-emerald-400">OFFLINE READY · 스캔 최적화</span>
+              <h2 class="text-base font-extrabold mt-0.5">오프라인 바우처 & QR 월렛</h2>
+              <p class="text-xs text-slate-300 mt-0.5">카드를 터치하면 스캐너 인식용 순수 화이트 전체화면이 열립니다.</p>
+            </div>
+            <button type="button" onclick="openModal('add_voucher')" class="p-2.5 rounded-xl bg-white text-slate-900 hover:bg-slate-100 font-bold shrink-0">
+              <i data-lucide="plus" class="w-5 h-5"></i>
+            </button>
+          </div>
+
+          ${
+            vouchers.length === 0
+              ? `<div class="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center space-y-2">
+                  <p class="text-sm font-bold text-slate-700">등록된 QR·바우처가 없습니다</p>
+                  <p class="text-xs text-slate-400">교통패스, 입장권 QR, 면세 할인쿠폰 이미지를 등록해 두세요.</p>
+                </div>`
+              : `<div class="grid grid-cols-1 gap-3">
+                  ${vouchers
+                    .map((v) => {
+                      const vCat = VOUCHER_CATEGORIES[v.category] || VOUCHER_CATEGORIES.qr;
+                      return `
+                        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
+                          <div class="flex items-start justify-between gap-2">
+                            <div>
+                              <span class="inline-block text-[10px] font-extrabold px-2 py-0.5 rounded-md border mb-1 ${vCat.badge}">${vCat.label}</span>
+                              <h3 class="font-extrabold text-sm text-slate-900">${escapeHtml(v.title)}</h3>
+                            </div>
+                            <button type="button" onclick="deleteVoucher('${v.id}')" class="p-1 text-slate-400 hover:text-rose-500">
+                              <i data-lucide="trash-2" class="w-4 h-4"></i>
+                            </button>
+                          </div>
+                          <button type="button" onclick='openModal("view_voucher", ${JSON.stringify(v)})' class="w-full bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl p-3 flex flex-col items-center justify-center gap-2 transition group">
+                            ${
+                              v.imageDataUrl
+                                ? `<img src="${escapeHtml(v.imageDataUrl)}" alt="${escapeHtml(v.title)}" class="max-h-36 object-contain rounded-lg bg-white p-1 border border-slate-200" />`
+                                : renderSampleCodeSvg(v.codeType || "qr", v.codeValue || v.title, 112)
+                            }
+                            <span class="inline-flex items-center gap-1 text-[11px] font-extrabold text-indigo-600 group-hover:underline">
+                              <i data-lucide="maximize-2" class="w-3.5 h-3.5"></i> 터치하여 스캔 전용 전체화면 열기
+                            </span>
+                          </button>
+                          ${v.memo ? `<p class="text-xs text-slate-500 px-1">${escapeHtml(v.memo)}</p>` : ""}
+                        </div>
+                      `;
+                    })
+                    .join("")}
+                </div>`
+          }
+
+          <button type="button" onclick="openModal('add_voucher')" class="w-full py-3.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold flex items-center justify-center gap-1.5">
+            <i data-lucide="image-plus" class="w-4 h-4"></i> 새 QR / 바우처 / 쿠폰 등록하기
+          </button>
+        </div>
+      `;
+    }
+
+    function renderShopTab(trip) {
+      const exStats = computeExchangeStats(trip.exchangeRecords, trip.baseCurrencyRate);
+      const rate = exStats.avgRatePer100;
+      let cashSpentJpy = 0;
+      let cardSpentJpy = 0;
+      let icSpentJpy = 0;
+      let totalKrwEquivalent = 0;
+
+      for (const exp of trip.expenses || []) {
+        const amt = Number(exp.amount) || 0;
+        if (exp.currency === "KRW") {
+          totalKrwEquivalent += amt;
+        } else {
+          totalKrwEquivalent += Math.round((amt / 100) * rate);
+          if (exp.paymentMethod === "cash") cashSpentJpy += amt;
+          else if (exp.paymentMethod === "ic_card") icSpentJpy += amt;
+          else cardSpentJpy += amt;
+        }
+      }
+
+      const remainingCashJpy = exStats.totalJpy - cashSpentJpy;
+      const remainingCashKrw = Math.round((remainingCashJpy / 100) * rate);
+
+      const pouch = { ...DEFAULT_COIN_POUCH, ...(trip.coinPouch || {}) };
+      let coinVal = 0;
+      let coinCnt = 0;
+      for (const d of COIN_DENOMINATIONS) {
+        const c = Math.max(0, Number(pouch[d]) || 0);
+        coinVal += d * c;
+        coinCnt += c;
+      }
+      const coinSol = Number(state.coinTargetAmount) > 0 ? solveBestCoinPayment(state.coinTargetAmount, pouch) : null;
+
+      const tfItems = trip.taxFreePurchases || [];
+      let tfTotalJpy = 0;
+      let tfConsumableJpy = 0;
+      let tfGeneralJpy = 0;
+      for (const it of tfItems) {
+        const a = Number(it.amountJpy) || 0;
+        tfTotalJpy += a;
+        if (it.type === "consumable") tfConsumableJpy += a;
+        else tfGeneralJpy += a;
+      }
+
+      return `
+        <div class="space-y-4">
+          <div class="grid grid-cols-2 gap-1.5 bg-slate-200/80 p-1 rounded-2xl">
+            <button type="button" onclick="setShopSubTab('expense')" class="py-2 rounded-xl text-xs font-extrabold transition ${
+              state.shopSubTab === "expense" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
+            }">지갑 · 가계부 (${(trip.expenses || []).length})</button>
+            <button type="button" onclick="setShopSubTab('taxfree_list')" class="py-2 rounded-xl text-xs font-extrabold transition ${
+              state.shopSubTab === "taxfree_list" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900"
+            }">면세품 구매목록 (${tfItems.length})</button>
+          </div>
+
+          ${
+            state.shopSubTab === "expense"
+              ? `
+                <section class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-3">
+                  <div class="flex items-start justify-between gap-2">
+                    <div>
+                      <span class="text-[11px] font-extrabold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+                        내 보유 엔화 (현금 지갑)
+                      </span>
+                      <div class="mt-1.5 flex items-baseline gap-2">
+                        <span class="text-2xl font-black tracking-tight ${remainingCashJpy < 0 ? "text-rose-600" : "text-slate-900"}">
+                          ¥${remainingCashJpy.toLocaleString()}
+                        </span>
+                        <span class="text-xs font-bold text-slate-500">
+                          (약 ${remainingCashKrw.toLocaleString()}원)
+                        </span>
+                      </div>
+                    </div>
+                    <button type="button" onclick="openModal('exchange')" class="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1 shrink-0 transition">
+                      <i data-lucide="plus" class="w-3.5 h-3.5"></i> 환전 추가
+                    </button>
+                  </div>
+
+                  <div class="grid grid-cols-3 gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-100 text-center">
+                    <div>
+                      <span class="text-[10px] font-bold text-slate-400 block">총 환전액</span>
+                      <span class="text-xs font-extrabold text-slate-800">¥${exStats.totalJpy.toLocaleString()}</span>
+                    </div>
+                    <div>
+                      <span class="text-[10px] font-bold text-slate-400 block">평균 환율</span>
+                      <span class="text-xs font-extrabold text-indigo-600">${rate}원</span>
+                    </div>
+                    <div>
+                      <span class="text-[10px] font-bold text-slate-400 block">현금 사용</span>
+                      <span class="text-xs font-extrabold text-rose-600">-¥${cashSpentJpy.toLocaleString()}</span>
+                    </div>
+                  </div>
+
+                  ${
+                    (trip.exchangeRecords || []).length > 0
+                      ? `<div class="flex items-center justify-between text-[11px] text-slate-500 px-1">
+                          <span>환전 ${(trip.exchangeRecords || []).length}건 평균 환율이 가계부에 적용됩니다</span>
+                          <button type="button" onclick="openModal('exchange_list')" class="font-bold text-indigo-600 hover:underline">환전 상세내역</button>
+                        </div>`
+                      : ""
+                  }
+
+                  <!-- 일본 동전 털어내기 계산기 -->
+                  <div class="pt-2 border-t border-slate-100">
+                    <button type="button" onclick="toggleCoinHelper()" class="w-full py-2.5 px-3 rounded-xl bg-amber-50 hover:bg-amber-100/80 border border-amber-200/80 flex items-center justify-between text-xs font-extrabold text-amber-900 transition">
+                      <span class="flex items-center gap-1.5">
+                        <i data-lucide="calculator" class="w-4 h-4 text-amber-600"></i>
+                        동전 털어내기 계산기 (보유 ¥${coinVal.toLocaleString()} · ${coinCnt}개)
+                      </span>
+                      <i data-lucide="chevron-down" class="w-4 h-4 text-amber-700 transition-transform ${state.isCoinHelperOpen ? "rotate-180" : ""}"></i>
+                    </button>
+
+                    ${
+                      state.isCoinHelperOpen
+                        ? `<div class="mt-2.5 bg-amber-50/40 rounded-2xl border border-amber-200/70 p-3.5 space-y-3">
+                            <div>
+                              <span class="text-[11px] font-extrabold text-slate-700 block mb-1.5">1. 지갑 속 일본 동전 개수 입력</span>
+                              <div class="grid grid-cols-3 gap-1.5">
+                                ${COIN_DENOMINATIONS.map(
+                                  (d) => `
+                                  <div class="bg-white rounded-xl border border-slate-200 px-2 py-1.5 flex items-center justify-between">
+                                    <span class="text-[11px] font-extrabold text-slate-800">¥${d}</span>
+                                    <div class="flex items-center gap-1">
+                                      <button type="button" onclick="adjustCoinCount(${d}, -1)" class="w-5 h-5 rounded bg-slate-100 hover:bg-slate-200 text-xs font-extrabold text-slate-700 flex items-center justify-center">-</button>
+                                      <span class="text-xs font-extrabold text-amber-700 w-4 text-center">${pouch[d] || 0}</span>
+                                      <button type="button" onclick="adjustCoinCount(${d}, 1)" class="w-5 h-5 rounded bg-amber-100 hover:bg-amber-200 text-xs font-extrabold text-amber-900 flex items-center justify-center">+</button>
+                                    </div>
+                                  </div>
+                                `
+                                ).join("")}
+                              </div>
+                            </div>
+
+                            <div>
+                              <label class="text-[11px] font-extrabold text-slate-700 block mb-1">2. 계산대 결제 금액 입력 (¥ 엔화)</label>
+                              <input type="number" inputmode="numeric" placeholder="예: 843" value="${escapeHtml(state.coinTargetAmount)}" oninput="updateCoinTarget(this.value)" class="w-full px-3 py-2 text-sm font-extrabold bg-white border border-amber-300 rounded-xl focus:outline-none" />
+                            </div>
+
+                            ${
+                              coinSol?.plan
+                                ? `<div class="bg-white rounded-xl border border-amber-200 p-3 space-y-2.5">
+                                    <div class="flex items-center justify-between">
+                                      <span class="text-[11px] font-extrabold text-amber-800">최적 지불 조합</span>
+                                      <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full ${coinSol.plan.netCoinDelta < 0 ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-700"}">
+                                        동전 ${Math.abs(coinSol.plan.netCoinDelta)}개 ${coinSol.plan.netCoinDelta <= 0 ? "순감소!" : "증가"}
+                                      </span>
+                                    </div>
+                                    <div class="text-xs font-bold text-slate-800 space-y-1">
+                                      <p>• 낼 돈: <span class="text-indigo-600 font-extrabold">${
+                                        coinSol.plan.billsAmount > 0 ? `지폐 ¥${coinSol.plan.billsAmount.toLocaleString()} + ` : ""
+                                      }${
+                                        COIN_DENOMINATIONS.filter((d) => (coinSol.plan.coinsPaid?.[d] || 0) > 0)
+                                          .map((d) => `¥${d}×${coinSol.plan.coinsPaid[d]}`)
+                                          .join(", ") || "동전 없음"
+                                      }</span> (총 ¥${coinSol.plan.totalPaid.toLocaleString()})</p>
+                                      <p>• 받을 거스름돈: <span class="text-emerald-700 font-extrabold">${
+                                        coinSol.plan.changeAmount === 0
+                                          ? "0엔 (잔돈 없음!)"
+                                          : `¥${coinSol.plan.changeAmount.toLocaleString()} (${COIN_DENOMINATIONS.filter((d) => (coinSol.plan.changeCoins?.[d] || 0) > 0)
+                                              .map((d) => `¥${d}×${coinSol.plan.changeCoins[d]}`)
+                                              .join(", ")})`
+                                      }</span></p>
+                                    </div>
+                                    <div class="pt-2 border-t border-slate-100 space-y-2">
+                                      <input type="text" placeholder="지출 내역명 (예: 세븐일레븐 간식)" value="${escapeHtml(state.coinPayTitle)}" oninput="updateCoinPayTitle(this.value)" class="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg" />
+                                      <label class="flex items-center gap-1.5 text-[11px] font-bold text-slate-600">
+                                        <input type="checkbox" ${state.recordCoinToExpense ? "checked" : ""} onchange="toggleRecordCoinExpense(this.checked)" class="rounded text-amber-600" />
+                                        가계부 현금 지출에도 동시에 기록하기
+                                      </label>
+                                      <button type="button" onclick="applyCoinPayment()" class="w-full py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold transition">
+                                        이 조합으로 결제 완료 (동전 지갑 자동 반영)
+                                      </button>
+                                    </div>
+                                  </div>`
+                                : ""
+                            }
+                          </div>`
+                        : ""
+                    }
+                  </div>
+                </section>
+
+                <section class="bg-slate-900 text-white rounded-2xl p-4 space-y-3">
+                  <div class="flex items-center justify-between">
+                    <div>
+                      <span class="text-[11px] font-bold text-slate-400">총 여행 경비 (실환전 환율 적용 합계)</span>
+                      <h3 class="text-2xl font-black mt-0.5">₩${totalKrwEquivalent.toLocaleString()}</h3>
+                    </div>
+                    <button type="button" onclick="openModal('add_expense')" class="px-3.5 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-extrabold flex items-center gap-1 transition">
+                      <i data-lucide="plus" class="w-3.5 h-3.5"></i> 지출 추가
+                    </button>
+                  </div>
+                  <div class="grid grid-cols-3 gap-2 pt-2 border-t border-slate-800 text-center">
+                    <div>
+                      <span class="text-[10px] text-slate-400 block">트래블카드</span>
+                      <span class="text-xs font-extrabold text-indigo-300">¥${cardSpentJpy.toLocaleString()}</span>
+                    </div>
+                    <div>
+                      <span class="text-[10px] text-slate-400 block">현금(엔화)</span>
+                      <span class="text-xs font-extrabold text-emerald-300">¥${cashSpentJpy.toLocaleString()}</span>
+                    </div>
+                    <div>
+                      <span class="text-[10px] text-slate-400 block">IC카드(교통)</span>
+                      <span class="text-xs font-extrabold text-sky-300">¥${icSpentJpy.toLocaleString()}</span>
+                    </div>
+                  </div>
+                </section>
+
+                <section class="space-y-2">
+                  <h3 class="text-xs font-extrabold text-slate-700 px-1">지출 내역 (${(trip.expenses || []).length}건)</h3>
+                  ${
+                    (trip.expenses || []).length === 0
+                      ? `<div class="bg-white rounded-2xl border border-dashed border-slate-300 p-6 text-center text-xs text-slate-400">아직 기록된 지출 내역이 없습니다.</div>`
+                      : `<div class="space-y-2">
+                          ${(trip.expenses || [])
+                            .map((exp) => {
+                              const pm = PAYMENT_METHODS[exp.paymentMethod] || PAYMENT_METHODS.card;
+                              const isKrw = exp.currency === "KRW";
+                              const krwVal = isKrw ? Number(exp.amount) : Math.round((Number(exp.amount) / 100) * rate);
+                              return `
+                                <div class="bg-white rounded-2xl border border-slate-200 p-3.5 flex items-center justify-between gap-2">
+                                  <div class="min-w-0 space-y-1">
+                                    <div class="flex items-center gap-1.5 flex-wrap">
+                                      <span class="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">${exp.day === 0 ? "출국 전" : `Day ${exp.day}`}</span>
+                                      <span class="text-[10px] font-bold px-1.5 py-0.5 rounded border ${pm.badge}">${pm.label}</span>
+                                      ${exp.isTaxFree ? `<span class="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-rose-50 text-rose-600 border border-rose-200">면세</span>` : ""}
+                                    </div>
+                                    <p class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(exp.title)}</p>
+                                  </div>
+                                  <div class="flex items-center gap-2 shrink-0">
+                                    <div class="text-right">
+                                      <div class="text-sm font-black text-slate-900">${isKrw ? `₩${Number(exp.amount).toLocaleString()}` : `¥${Number(exp.amount).toLocaleString()}`}</div>
+                                      ${!isKrw ? `<div class="text-[10px] font-semibold text-slate-400">약 ${krwVal.toLocaleString()}원</div>` : ""}
+                                    </div>
+                                    <div class="flex flex-col gap-1">
+                                      <button type="button" onclick='openModal("edit_expense", ${JSON.stringify(exp)})' class="p-1 text-slate-400 hover:text-indigo-600"><i data-lucide="edit-3" class="w-3.5 h-3.5"></i></button>
+                                      <button type="button" onclick="deleteExpense('${exp.id}')" class="p-1 text-slate-400 hover:text-rose-500"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+                                    </div>
+                                  </div>
+                                </div>
+                              `;
+                            })
+                            .join("")}
+                        </div>`
+                  }
+                </section>
+              `
+              : `
+                <div class="space-y-4">
+                  <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+                    <div class="flex items-center justify-between gap-2">
+                      <div>
+                        <span class="text-[11px] font-extrabold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-200">TAX-FREE 면세 구매 현황</span>
+                        <div class="mt-1 flex items-baseline gap-2">
+                          <span class="text-2xl font-black text-slate-900">¥${tfTotalJpy.toLocaleString()}</span>
+                          <span class="text-xs font-bold text-slate-500">(약 ${Math.round((tfTotalJpy / 100) * rate).toLocaleString()}원)</span>
+                        </div>
+                      </div>
+                      <button type="button" onclick="openDiscountCoupon()" class="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold flex items-center gap-1 shrink-0">
+                        <i data-lucide="barcode" class="w-3.5 h-3.5"></i> 할인쿠폰
+                      </button>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-100 text-xs">
+                      <div>
+                        <span class="text-[10px] font-bold text-slate-400 block">소모품 (한도 50만엔)</span>
+                        <span class="font-extrabold text-slate-800">¥${tfConsumableJpy.toLocaleString()}</span>
+                      </div>
+                      <div>
+                        <span class="text-[10px] font-bold text-slate-400 block">일반물품</span>
+                        <span class="font-extrabold text-slate-800">¥${tfGeneralJpy.toLocaleString()}</span>
+                      </div>
+                    </div>
+                    <button type="button" onclick="openModal('add_taxfree')" class="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold flex items-center justify-center gap-1.5">
+                      <i data-lucide="plus" class="w-4 h-4"></i> 면세품 구매 내역 추가하기
+                    </button>
+                  </div>
+
+                  ${
+                    tfItems.length === 0
+                      ? `<div class="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center space-y-1.5">
+                          <i data-lucide="package-check" class="w-8 h-8 text-slate-300 mx-auto"></i>
+                          <p class="text-xs font-bold text-slate-600">등록된 면세 구매품이 없습니다</p>
+                          <p class="text-[11px] text-slate-400">돈키호테·드럭스토어에서 산 면세품을 기록하고 출국 패킹을 체크해 보세요.</p>
+                        </div>`
+                      : `<div class="space-y-2.5">
+                          ${tfItems
+                            .map(
+                              (it) => `
+                            <div class="bg-white rounded-2xl border p-4 space-y-2 transition ${it.checked ? "border-emerald-200 bg-emerald-50/30" : "border-slate-200"}">
+                              <div class="flex items-start justify-between gap-2">
+                                <button type="button" onclick="toggleTaxFreeCheck('${it.id}')" class="flex items-start gap-2.5 text-left flex-1 min-w-0">
+                                  <i data-lucide="${it.checked ? "check-circle-2" : "circle"}" class="w-5 h-5 ${it.checked ? "text-emerald-600" : "text-slate-300"} shrink-0 mt-0.5"></i>
+                                  <div class="min-w-0">
+                                    <div class="flex items-center gap-1.5 flex-wrap">
+                                      <span class="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">${escapeHtml(it.store)}</span>
+                                      <span class="text-[10px] font-extrabold px-1.5 py-0.5 rounded ${it.type === "consumable" ? "bg-amber-50 text-amber-800" : "bg-indigo-50 text-indigo-700"}">${it.type === "consumable" ? "소모품(밀봉)" : "일반물품"}</span>
+                                    </div>
+                                    <h4 class="text-sm font-extrabold mt-1 ${it.checked ? "line-through text-slate-400" : "text-slate-900"}">${escapeHtml(it.name)}</h4>
+                                  </div>
+                                </button>
+                                <div class="flex items-center gap-1 shrink-0">
+                                  <span class="text-sm font-black text-slate-900 mr-1">¥${Number(it.amountJpy).toLocaleString()}</span>
+                                  <button type="button" onclick='openModal("edit_taxfree", ${JSON.stringify(it)})' class="p-1 text-slate-400 hover:text-indigo-600"><i data-lucide="edit-3" class="w-3.5 h-3.5"></i></button>
+                                  <button type="button" onclick="deleteTaxFreeItem('${it.id}')" class="p-1 text-slate-400 hover:text-rose-500"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+                                </div>
+                              </div>
+                              ${it.memo ? `<p class="text-[11px] text-slate-500 bg-slate-50 px-3 py-1.5 rounded-xl">${escapeHtml(it.memo)}</p>` : ""}
+                            </div>
+                          `
+                            )
+                            .join("")}
+                        </div>`
+                  }
+                </div>
+              `
+          }
+        </div>
+      `;
+    }
+
+    function renderKitTab(trip) {
+      const list = trip.checklist || [];
+      const progress = list.length === 0 ? 0 : Math.round((list.filter((c) => c.checked).length / list.length) * 100);
+
+      return `
+        <div class="space-y-5">
+          <section class="space-y-2.5">
+            <h3 class="text-xs font-extrabold text-slate-800 px-1">상황별 일본어 회화 (터치 시 점원 제시용 확대)</h3>
+            <div class="grid grid-cols-2 gap-2.5">
+              ${JAPANESE_PHRASES.map(
+                (p) => `
+                <button type="button" onclick='openModal("phrase_view", ${JSON.stringify(p)})' class="bg-white hover:bg-indigo-50/50 border border-slate-200 rounded-2xl p-3 text-left space-y-1.5 shadow-sm transition">
+                  <span class="inline-block text-[10px] font-extrabold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded">${escapeHtml(p.situation)}</span>
+                  <p class="text-xs font-extrabold text-slate-900 leading-snug">${escapeHtml(p.kr)}</p>
+                  <p class="text-[11px] font-bold text-slate-600 line-clamp-1">${escapeHtml(p.jp)}</p>
+                </button>
+              `
+              ).join("")}
+            </div>
+          </section>
+
+          <section class="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xs font-extrabold text-slate-900">출국 전 준비물 체크리스트</h3>
+              <span class="text-xs font-extrabold text-emerald-600">${progress}% 완료</span>
+            </div>
+            <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+              <div class="h-full bg-emerald-500 transition-all duration-300" style="width: ${progress}%"></div>
+            </div>
+            <form onsubmit="submitChecklistForm(event)" class="flex gap-1.5">
+              <select name="category" class="px-2 py-2 text-[11px] font-bold bg-slate-50 border border-slate-200 rounded-xl">
+                ${Object.entries(CHECKLIST_CATEGORIES)
+                  .map(([k, v]) => `<option value="${k}" ${state.newChecklistCategory === k ? "selected" : ""}>${v}</option>`)
+                  .join("")}
+              </select>
+              <input type="text" name="text" placeholder="준비물 추가..." class="flex-1 min-w-0 px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+              <button type="submit" class="px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-extrabold shrink-0">추가</button>
+            </form>
+            <div class="space-y-3 pt-1">
+              ${Object.entries(CHECKLIST_CATEGORIES)
+                .map(([catKey, catLabel]) => {
+                  const items = list.filter((c) => c.category === catKey);
+                  if (items.length === 0) return "";
+                  return `
+                    <div class="space-y-1.5">
+                      <div class="text-[11px] font-extrabold text-slate-400">${catLabel}</div>
+                      ${items
+                        .map(
+                          (it) => `
+                        <div class="flex items-center justify-between gap-2 bg-slate-50 px-3 py-2 rounded-xl">
+                          <button type="button" onclick="toggleChecklist('${it.id}')" class="flex items-center gap-2 text-left flex-1 min-w-0">
+                            <i data-lucide="${it.checked ? "check-circle-2" : "circle"}" class="w-4 h-4 ${it.checked ? "text-emerald-600" : "text-slate-300"} shrink-0"></i>
+                            <span class="text-xs font-semibold truncate ${it.checked ? "line-through text-slate-400" : "text-slate-800"}">${escapeHtml(it.text)}</span>
+                          </button>
+                          <button type="button" onclick="deleteChecklist('${it.id}')" class="text-slate-300 hover:text-rose-500 p-1">
+                            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                          </button>
+                        </div>
+                      `
+                        )
+                        .join("")}
+                    </div>
+                  `;
+                })
+                .join("")}
+            </div>
+          </section>
+        </div>
+      `;
+    }
+
+    function renderMain() {
+      const mainEl = document.getElementById("app-main");
+      if (!mainEl) return;
+      const trip = getActiveTrip();
+      if (state.activeTab === "timeline") mainEl.innerHTML = renderTimelineTab(trip);
+      else if (state.activeTab === "stay_flight") mainEl.innerHTML = renderStayFlightTab(trip);
+      else if (state.activeTab === "wallet") mainEl.innerHTML = renderWalletTab(trip);
+      else if (state.activeTab === "shop") mainEl.innerHTML = renderShopTab(trip);
+      else mainEl.innerHTML = renderKitTab(trip);
+      if (window.lucide) window.lucide.createIcons();
+    }
+
+    function renderNav() {
+      const navEl = document.getElementById("app-nav");
+      if (!navEl) return;
+      const tabs = [
+        { id: "timeline", label: "일정", icon: "map-pin" },
+        { id: "stay_flight", label: "숙소·항공", icon: "plane" },
+        { id: "wallet", label: "월렛·QR", icon: "qr-code" },
+        { id: "shop", label: "쇼핑·지출", icon: "wallet" },
+        { id: "kit", label: "치트시트", icon: "book-open" }
+      ];
+      navEl.innerHTML = `
+        <div class="grid grid-cols-5 gap-1">
+          ${tabs
+            .map((t) => {
+              const active = state.activeTab === t.id;
+              return `
+                <button type="button" onclick="setActiveTab('${t.id}')" class="flex flex-col items-center justify-center py-1.5 rounded-xl transition ${
+                  active ? "bg-slate-900 text-white" : "text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                }">
+                  <i data-lucide="${t.icon}" class="w-4 h-4 mb-0.5"></i>
+                  <span class="text-[10px] font-extrabold tracking-tight">${t.label}</span>
+                </button>
+              `;
+            })
+            .join("")}
+        </div>
+      `;
+    }
+
+    function renderModal() {
+      const root = document.getElementById("modal-root");
+      if (!root) return;
+      if (!state.activeModal) {
+        root.innerHTML = "";
+        return;
+      }
+      const { type, data } = state.activeModal;
+      const trip = getActiveTrip();
+      const exStats = computeExchangeStats(trip.exchangeRecords, trip.baseCurrencyRate);
+      const dayNumbers = Array.from({ length: trip.totalDays || 1 }, (_, i) => i + 1);
+      let html = "";
+
+      if (type === "new_trip") {
+        html = `
+          <div class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <form onsubmit="submitCreateTrip(event)" class="bg-white w-full max-w-sm rounded-3xl p-5 shadow-2xl space-y-3.5">
+              <div class="flex items-center justify-between">
+                <h3 class="text-base font-extrabold text-slate-900">새 일본 여행 만들기</h3>
+                <button type="button" onclick="closeModal()" class="p-1 text-slate-400"><i data-lucide="x" class="w-5 h-5"></i></button>
+              </div>
+              <div>
+                <label class="text-xs font-bold text-slate-600 block mb-1">여행 제목</label>
+                <input type="text" name="title" required placeholder="예: 2027 후쿠오카 온천 여행" class="w-full px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl" />
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">출발일</label>
+                  <input type="date" name="startDate" required value="2027-05-01" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+                </div>
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">귀국일</label>
+                  <input type="date" name="endDate" required value="2027-05-04" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+                </div>
+              </div>
+              <div>
+                <label class="text-xs font-bold text-slate-600 block mb-1">초기 보유 엔화 (선택 · 현재 평균 환율 ${exStats.avgRatePer100}원 자동 적용)</label>
+                <input type="number" name="exchangedJpy" inputmode="numeric" placeholder="예: 50000" class="w-full px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl" />
+              </div>
+              <button type="submit" class="w-full py-3 rounded-xl bg-slate-900 text-white text-xs font-extrabold">여행 생성하기</button>
+            </form>
+          </div>
+        `;
+      } else if (type === "edit_trip") {
+        html = `
+          <div class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <form onsubmit="submitEditTrip(event)" class="bg-white w-full max-w-sm rounded-3xl p-5 shadow-2xl space-y-3.5">
+              <div class="flex items-center justify-between">
+                <h3 class="text-base font-extrabold text-slate-900">여행 정보 수정</h3>
+                <button type="button" onclick="closeModal()" class="p-1 text-slate-400"><i data-lucide="x" class="w-5 h-5"></i></button>
+              </div>
+              <div>
+                <label class="text-xs font-bold text-slate-600 block mb-1">여행 제목</label>
+                <input type="text" name="title" required value="${escapeHtml(data.title)}" class="w-full px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl" />
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">출발일</label>
+                  <input type="date" name="startDate" required value="${escapeHtml(data.startDate)}" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+                </div>
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">귀국일</label>
+                  <input type="date" name="endDate" required value="${escapeHtml(data.endDate)}" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+                </div>
+              </div>
+              <button type="submit" class="w-full py-3 rounded-xl bg-indigo-600 text-white text-xs font-extrabold">수정 내용 저장</button>
+            </form>
+          </div>
+        `;
+      } else if (type === "delete_trip") {
+        html = `
+          <div class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <div class="bg-white w-full max-w-xs rounded-3xl p-5 shadow-2xl text-center space-y-4">
+              <i data-lucide="alert-triangle" class="w-9 h-9 text-rose-500 mx-auto"></i>
+              <div class="space-y-1">
+                <h3 class="text-sm font-extrabold text-slate-900">'${escapeHtml(data.title)}' 삭제</h3>
+                <p class="text-xs text-slate-500">이 여행의 일정, 숙소·항공, QR 월렛, 가계부 데이터가 모두 삭제됩니다.</p>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <button type="button" onclick="closeModal()" class="py-2.5 rounded-xl bg-slate-100 text-xs font-bold text-slate-700">취소</button>
+                <button type="button" onclick="confirmDeleteTrip('${data.id}')" class="py-2.5 rounded-xl bg-rose-600 text-white text-xs font-extrabold">삭제하기</button>
+              </div>
+            </div>
+          </div>
+        `;
+      } else if (type === "rate_calc") {
+        const rate = exStats.avgRatePer100;
+        html = `
+          <div class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <div class="bg-white w-full max-w-sm rounded-3xl p-5 shadow-2xl space-y-4">
+              <div class="flex items-center justify-between">
+                <div>
+                  <h3 class="text-base font-extrabold text-slate-900">빠른 환율 계산기</h3>
+                  <p class="text-[11px] text-indigo-600 font-bold">적용 환율: 100엔 = ${rate}원 (내 평균 환전 환율)</p>
+                </div>
+                <button type="button" onclick="closeModal()" class="p-1 text-slate-400"><i data-lucide="x" class="w-5 h-5"></i></button>
+              </div>
+              <div class="space-y-3">
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">일본 엔화 (¥ JPY)</label>
+                  <input id="quick-jpy" type="number" inputmode="numeric" value="1000" oninput="syncQuickRateCalc('jpy', ${rate})" class="w-full px-3.5 py-2.5 text-lg font-black bg-slate-50 border border-slate-200 rounded-xl" />
+                </div>
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">대한민국 원화 (₩ KRW)</label>
+                  <input id="quick-krw" type="number" inputmode="numeric" value="${Math.round(10 * rate)}" oninput="syncQuickRateCalc('krw', ${rate})" class="w-full px-3.5 py-2.5 text-lg font-black text-indigo-600 bg-indigo-50/40 border border-indigo-200 rounded-xl" />
+                </div>
+                <div class="flex gap-1.5 flex-wrap">
+                  ${[500, 1000, 3000, 5500, 10000]
+                    .map((p) => `<button type="button" onclick="setQuickJpyPreset(${p}, ${rate})" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-extrabold text-slate-700">¥${p.toLocaleString()}</button>`)
+                    .join("")}
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      } else if (type === "account_sync") {
+        const isGoogleUser = state.user && !state.user.isAnonymous;
+        html = `
+          <div class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <div class="bg-white w-full max-w-sm rounded-3xl p-5 shadow-2xl space-y-4">
+              <div class="flex items-center justify-between">
+                <h3 class="text-base font-extrabold text-slate-900">Google 로그인 · 클라우드 동기화</h3>
+                <button type="button" onclick="closeModal()" class="p-1 text-slate-400"><i data-lucide="x" class="w-5 h-5"></i></button>
+              </div>
+              <div class="bg-slate-50 rounded-2xl p-3.5 border border-slate-200 space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <span class="text-[11px] font-extrabold text-slate-500">저장 상태</span>
+                  <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">
+                    ${state.syncStatus === "synced" ? "실시간 동기화 완료" : state.syncStatus === "local" ? "로컬 브라우저 저장" : "연결 확인"}
+                  </span>
+                </div>
+                ${
+                  isGoogleUser
+                    ? `<div class="flex items-center justify-between gap-2 pt-1">
+                        <div class="min-w-0">
+                          <p class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(state.user.displayName || "Google 사용자")}</p>
+                          <p class="text-[11px] text-slate-500 truncate">${escapeHtml(state.user.email || "")}</p>
+                        </div>
+                        <button type="button" onclick="handleGoogleLogout()" class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-700 text-[11px] font-bold flex items-center gap-1 shrink-0">
+                          <i data-lucide="log-out" class="w-3.5 h-3.5"></i> 로그아웃
+                        </button>
+                      </div>`
+                    : `<div class="space-y-2.5 pt-1">
+                        <p class="text-xs text-slate-600 leading-relaxed">
+                          <strong>Google 계정으로 로그인</strong>하면 PC에서 입력한 일정·숙소·항공·QR 바우처가 스마트폰에도 실시간 자동 동기화됩니다.
+                        </p>
+                        <button type="button" onclick="handleGoogleLogin()" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold flex items-center justify-center gap-2">
+                          <i data-lucide="log-in" class="w-4 h-4"></i> Google 계정으로 로그인하기
+                        </button>
+                      </div>`
+                }
+              </div>
+              <div class="space-y-2 pt-1 border-t border-slate-100">
+                <span class="text-[11px] font-bold text-slate-400 block">오프라인 파일 백업 (JSON)</span>
+                <div class="grid grid-cols-2 gap-2">
+                  <button type="button" onclick="handleExportJson()" class="py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold flex items-center justify-center gap-1.5">
+                    <i data-lucide="download" class="w-3.5 h-3.5"></i> JSON 내보내기
+                  </button>
+                  <label class="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer">
+                    <i data-lucide="upload" class="w-3.5 h-3.5"></i> JSON 불러오기
+                    <input type="file" accept=".json,application/json" onchange="handleImportJsonFile(this)" class="hidden" />
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      } else if (type === "add_schedule" || type === "edit_schedule") {
+        const isEdit = type === "edit_schedule";
+        const s = isEdit ? data : { time: data?.suggestedTime || "12:00", category: "food", title: "", travelTime: "", googleMapsUrl: "", memo: "" };
+        html = `
+          <div class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <form onsubmit="submitScheduleForm(event, ${isEdit ? `'${s.id}'` : "null"})" class="bg-white w-full max-w-sm rounded-3xl p-5 shadow-2xl space-y-3">
+              <div class="flex items-center justify-between">
+                <h3 class="text-base font-extrabold text-slate-900">${isEdit ? "일정 수정" : `Day ${state.selectedDay} 새 일정 추가`}</h3>
+                <button type="button" onclick="closeModal()" class="p-1 text-slate-400"><i data-lucide="x" class="w-5 h-5"></i></button>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">시간</label>
+                  <input type="time" name="time" required value="${escapeHtml(s.time)}" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+                </div>
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">카테고리</label>
+                  <select name="category" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl">
+                    ${Object.entries(CATEGORY_META)
+                      .map(([k, m]) => `<option value="${k}" ${s.category === k ? "selected" : ""}>${m.label}</option>`)
+                      .join("")}
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label class="text-xs font-bold text-slate-600 block mb-1">장소 · 일정명</label>
+                <input type="text" name="title" required placeholder="예: 우메다 공중정원 전망대" value="${escapeHtml(s.title)}" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl" />
+              </div>
+              <div>
+                <label class="text-xs font-bold text-slate-600 block mb-1">이전 장소에서 이동 시간 (선택)</label>
+                <input type="text" name="travelTime" placeholder="예: 미도스지선 전철 약 15분" value="${escapeHtml(s.travelTime || "")}" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+              </div>
+              <div>
+                <label class="text-xs font-bold text-slate-600 block mb-1">구글 맵 URL (비워두면 자동 연결)</label>
+                <input type="url" name="googleMapsUrl" placeholder="https://maps.google.com/..." value="${escapeHtml(s.googleMapsUrl || "")}" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+              </div>
+              <div>
+                <label class="text-xs font-bold text-slate-600 block mb-1">핵심 메모</label>
+                <textarea name="memo" rows="2" placeholder="예약번호, 브레이크 타임, 추천 메뉴 등" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl">${escapeHtml(s.memo || "")}</textarea>
+              </div>
+              <button type="submit" class="w-full py-3 rounded-xl bg-slate-900 text-white text-xs font-extrabold">${isEdit ? "수정 완료" : "일정 저장하기"}</button>
+            </form>
+          </div>
+        `;
+      } else if (type === "confirm_delete_day") {
+        html = `
+          <div class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <div class="bg-white w-full max-w-xs rounded-3xl p-5 shadow-2xl text-center space-y-4">
+              <i data-lucide="alert-triangle" class="w-9 h-9 text-rose-500 mx-auto"></i>
+              <div class="space-y-1">
+                <h3 class="text-sm font-extrabold text-slate-900">Day ${data.day} 삭제 확인</h3>
+                <p class="text-xs text-slate-500">등록된 일정 ${data.count}개도 함께 삭제되며 귀국일이 하루 당겨집니다.</p>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <button type="button" onclick="closeModal()" class="py-2.5 rounded-xl bg-slate-100 text-xs font-bold text-slate-700">취소</button>
+                <button type="button" onclick="executeDeleteDay(${data.day})" class="py-2.5 rounded-xl bg-rose-600 text-white text-xs font-extrabold">삭제하기</button>
+              </div>
+            </div>
+          </div>
+        `;
+      } else if (type === "add_flight" || type === "edit_flight") {
+        const isEdit = type === "edit_flight";
+        const f = isEdit
+          ? data
+          : {
+              type: (trip.flights || []).length === 0 ? "outbound" : "inbound",
+              airline: "",
+              flightNo: "",
+              date: (trip.flights || []).length === 0 ? trip.startDate : trip.endDate,
+              depAirport: (trip.flights || []).length === 0 ? "인천 (ICN)" : "",
+              depTime: "09:00",
+              arrAirport: (trip.flights || []).length === 0 ? "" : "인천 (ICN)",
+              arrTime: "11:15",
+              bookingRef: "",
+              seat: "",
+              memo: ""
+            };
+        html = `
+          <div class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <form onsubmit="submitFlightForm(event, ${isEdit ? `'${f.id}'` : "null"})" class="bg-white w-full max-w-sm rounded-3xl p-5 shadow-2xl space-y-3 max-h-[90vh] overflow-y-auto">
+              <div class="flex items-center justify-between">
+                <h3 class="text-base font-extrabold text-slate-900">${isEdit ? "항공권 수정" : "항공권 등록"}</h3>
+                <button type="button" onclick="closeModal()" class="p-1 text-slate-400"><i data-lucide="x" class="w-5 h-5"></i></button>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">구분</label>
+                  <select name="type" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl">
+                    ${Object.entries(FLIGHT_TYPES)
+                      .map(([k, v]) => `<option value="${k}" ${f.type === k ? "selected" : ""}>${v.label}</option>`)
+                      .join("")}
+                  </select>
+                </div>
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">탑승일</label>
+                  <input type="date" name="date" value="${escapeHtml(f.date || "")}" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">항공사</label>
+                  <input type="text" name="airline" required placeholder="예: 대한항공" value="${escapeHtml(f.airline)}" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+                </div>
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">편명</label>
+                  <input type="text" name="flightNo" placeholder="예: KE723" value="${escapeHtml(f.flightNo)}" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">출발 공항·터미널</label>
+                  <input type="text" name="depAirport" placeholder="예: 인천 (ICN T2)" value="${escapeHtml(f.depAirport)}" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+                </div>
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">출발 시간</label>
+                  <input type="time" name="depTime" value="${escapeHtml(f.depTime)}" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">도착 공항·터미널</label>
+                  <input type="text" name="arrAirport" placeholder="예: 간사이 (KIX T1)" value="${escapeHtml(f.arrAirport)}" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+                </div>
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">도착 시간</label>
+                  <input type="time" name="arrTime" value="${escapeHtml(f.arrTime)}" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">예약번호 (PNR)</label>
+                  <input type="text" name="bookingRef" placeholder="예: K9X4LP" value="${escapeHtml(f.bookingRef)}" class="w-full px-3 py-2 text-xs font-mono bg-slate-50 border border-slate-200 rounded-xl" />
+                </div>
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">좌석·수하물</label>
+                  <input type="text" name="seat" placeholder="예: 18A · 위탁 23kg" value="${escapeHtml(f.seat)}" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+                </div>
+              </div>
+              <div>
+                <label class="text-xs font-bold text-slate-600 block mb-1">메모 (선택)</label>
+                <input type="text" name="memo" placeholder="예: 웹체크인 출발 24시간 전 오픈" value="${escapeHtml(f.memo || "")}" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+              </div>
+              <button type="submit" class="w-full py-3 rounded-xl bg-indigo-600 text-white text-xs font-extrabold">항공권 저장하기</button>
+            </form>
+          </div>
+        `;
+      } else if (type === "add_acc" || type === "edit_acc") {
+        const isEdit = type === "edit_acc";
+        const a = isEdit
+          ? data
+          : { name: "", checkInDate: trip.startDate, checkInTime: "15:00", checkOutDate: trip.endDate, checkOutTime: "11:00", bookingRef: "", address: "", phone: "", memo: "" };
+        html = `
+          <div class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <form onsubmit="submitAccommodationForm(event, ${isEdit ? `'${a.id}'` : "null"})" class="bg-white w-full max-w-sm rounded-3xl p-5 shadow-2xl space-y-3 max-h-[90vh] overflow-y-auto">
+              <div class="flex items-center justify-between">
+                <h3 class="text-base font-extrabold text-slate-900">${isEdit ? "숙소 정보 수정" : "숙소 등록"}</h3>
+                <button type="button" onclick="closeModal()" class="p-1 text-slate-400"><i data-lucide="x" class="w-5 h-5"></i></button>
+              </div>
+              <div>
+                <label class="text-xs font-bold text-slate-600 block mb-1">숙소명</label>
+                <input type="text" name="name" required placeholder="예: 크로스 호텔 오사카" value="${escapeHtml(a.name)}" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl" />
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">체크인 날짜</label>
+                  <input type="date" name="checkInDate" value="${escapeHtml(a.checkInDate || "")}" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+                </div>
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">체크인 시간</label>
+                  <input type="time" name="checkInTime" value="${escapeHtml(a.checkInTime || "15:00")}" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">체크아웃 날짜</label>
+                  <input type="date" name="checkOutDate" value="${escapeHtml(a.checkOutDate || "")}" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+                </div>
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">체크아웃 시간</label>
+                  <input type="time" name="checkOutTime" value="${escapeHtml(a.checkOutTime || "11:00")}" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">예약번호</label>
+                  <input type="text" name="bookingRef" placeholder="예: OSK-88291" value="${escapeHtml(a.bookingRef || "")}" class="w-full px-3 py-2 text-xs font-mono bg-slate-50 border border-slate-200 rounded-xl" />
+                </div>
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">전화번호</label>
+                  <input type="text" name="phone" placeholder="예: +81-6-6213-8281" value="${escapeHtml(a.phone || "")}" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+                </div>
+              </div>
+              <div>
+                <label class="text-xs font-bold text-slate-600 block mb-1">숙소 주소 (일본어/영문)</label>
+                <input type="text" name="address" placeholder="예: 大阪府大阪市中央区心斎橋筋2-5-15" value="${escapeHtml(a.address || "")}" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+              </div>
+              <div>
+                <label class="text-xs font-bold text-slate-600 block mb-1">메모 (선택)</label>
+                <input type="text" name="memo" placeholder="예: 난바역 14번 출구 도보 3분 · 짐 보관 가능" value="${escapeHtml(a.memo || "")}" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+              </div>
+              <button type="submit" class="w-full py-3 rounded-xl bg-slate-900 text-white text-xs font-extrabold">숙소 저장하기</button>
+            </form>
+          </div>
+        `;
+      } else if (type === "taxi_card") {
+        html = `
+          <div class="fixed inset-0 z-50 bg-slate-950 text-white flex flex-col justify-between p-6">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-extrabold px-2.5 py-1 rounded-lg bg-amber-400 text-slate-950">タクシー運転手様へ · 택시 기사님 제시용</span>
+              <button type="button" onclick="closeModal()" class="p-2 rounded-full bg-slate-800 text-white"><i data-lucide="x" class="w-6 h-6"></i></button>
+            </div>
+            <div class="space-y-4 my-auto">
+              <p class="text-sm font-bold text-slate-400">次の住所までお願いします (아래 숙소까지 부탁드립니다)</p>
+              <h2 class="text-2xl font-black leading-snug text-white">${escapeHtml(data.name)}</h2>
+              <div class="p-5 rounded-3xl bg-white text-slate-950 space-y-2">
+                <p class="text-2xl font-black leading-relaxed">${escapeHtml(data.address)}</p>
+                ${data.phone ? `<p class="text-base font-extrabold text-slate-600">TEL: ${escapeHtml(data.phone)}</p>` : ""}
+              </div>
+            </div>
+            <button type="button" onclick="closeModal()" class="w-full py-3.5 rounded-2xl bg-white text-slate-950 text-sm font-extrabold">닫기</button>
+          </div>
+        `;
+      } else if (type === "add_voucher") {
+        html = `
+          <div class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <form onsubmit="submitVoucherForm(event)" class="bg-white w-full max-w-sm rounded-3xl p-5 shadow-2xl space-y-3">
+              <div class="flex items-center justify-between">
+                <h3 class="text-base font-extrabold text-slate-900">새 바우처 · QR 등록</h3>
+                <button type="button" onclick="closeModal()" class="p-1 text-slate-400"><i data-lucide="x" class="w-5 h-5"></i></button>
+              </div>
+              <div>
+                <label class="text-xs font-bold text-slate-600 block mb-1">바우처 이름</label>
+                <input type="text" name="title" required placeholder="예: 오사카 주유패스 QR" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl" />
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">분류</label>
+                  <select name="category" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl">
+                    ${Object.entries(VOUCHER_CATEGORIES)
+                      .map(([k, v]) => `<option value="${k}">${v.label}</option>`)
+                      .join("")}
+                  </select>
+                </div>
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">코드 형태</label>
+                  <select name="codeType" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl">
+                    <option value="qr">QR 코드</option>
+                    <option value="barcode">바코드</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label class="text-xs font-bold text-slate-600 block mb-1">스크린샷 이미지 첨부 (권장 · 자동 압축)</label>
+                <input type="file" accept="image/*" onchange="handleVoucherImageChange(this)" class="w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-indigo-50 file:text-indigo-700" />
+              </div>
+              <div>
+                <label class="text-xs font-bold text-slate-600 block mb-1">또는 코드 번호 직접 입력</label>
+                <input type="text" name="codeValue" placeholder="예: 4901234567894" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+              </div>
+              <div>
+                <label class="text-xs font-bold text-slate-600 block mb-1">메모 (선택)</label>
+                <input type="text" name="memo" placeholder="예: 탑승 30분 전 창구 교환" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+              </div>
+              <button type="submit" class="w-full py-3 rounded-xl bg-slate-900 text-white text-xs font-extrabold">월렛에 저장하기</button>
+            </form>
+          </div>
+        `;
+      } else if (type === "view_voucher") {
+        html = `
+          <div class="fixed inset-0 z-50 bg-white flex flex-col justify-between p-6">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-extrabold px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700">스캔 전용 고대비 화면</span>
+              <button type="button" onclick="closeModal()" class="p-2 rounded-full bg-slate-100 text-slate-800"><i data-lucide="x" class="w-6 h-6"></i></button>
+            </div>
+            <div class="flex flex-col items-center justify-center text-center space-y-4 my-auto">
+              <h2 class="text-xl font-black text-slate-950">${escapeHtml(data.title)}</h2>
+              <div class="p-4 bg-white rounded-3xl border-2 border-slate-900 shadow-lg">
+                ${
+                  data.imageDataUrl
+                    ? `<img src="${escapeHtml(data.imageDataUrl)}" alt="${escapeHtml(data.title)}" class="max-h-72 max-w-[280px] object-contain" />`
+                    : renderSampleCodeSvg(data.codeType || "qr", data.codeValue || data.title, 220)
+                }
+              </div>
+              ${data.memo ? `<p class="text-sm font-bold text-slate-600 max-w-xs">${escapeHtml(data.memo)}</p>` : ""}
+            </div>
+            <button type="button" onclick="closeModal()" class="w-full py-3.5 rounded-2xl bg-slate-900 text-white text-sm font-extrabold">닫기</button>
+          </div>
+        `;
+      } else if (type === "exchange") {
+        const defaultKrw = Math.round(300 * exStats.avgRatePer100);
+        html = `
+          <div class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <form onsubmit="submitExchangeForm(event)" class="bg-white w-full max-w-sm rounded-3xl p-5 shadow-2xl space-y-3.5">
+              <div class="flex items-center justify-between">
+                <h3 class="text-base font-extrabold text-slate-900">보유 엔화 환전 기록</h3>
+                <button type="button" onclick="closeModal()" class="p-1 text-slate-400"><i data-lucide="x" class="w-5 h-5"></i></button>
+              </div>
+              <div class="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
+                <button type="button" onclick="setExchangeMode('add')" class="py-1.5 rounded-lg text-xs font-extrabold ${state.exchangeMode === "add" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}">+ 추가 환전 누적</button>
+                <button type="button" onclick="setExchangeMode('reset')" class="py-1.5 rounded-lg text-xs font-extrabold ${state.exchangeMode === "reset" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}">초기 금액 재설정</button>
+              </div>
+              <div>
+                <label class="text-xs font-bold text-slate-600 block mb-1">환전 받은 엔화 (¥ JPY)</label>
+                <input id="exc-jpy" type="number" name="jpyAmount" required inputmode="numeric" value="30000" oninput="syncExchangeInputs('jpy')" class="w-full px-3 py-2.5 text-base font-black bg-slate-50 border border-slate-200 rounded-xl" />
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">실제 출금 원화 (₩)</label>
+                  <input id="exc-krw" type="number" name="krwPaid" required inputmode="numeric" value="${defaultKrw}" oninput="syncExchangeInputs('krw')" class="w-full px-3 py-2 text-sm font-extrabold bg-slate-50 border border-slate-200 rounded-xl" />
+                </div>
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">적용 환율 (100엔당)</label>
+                  <input id="exc-rate" type="number" step="0.01" name="ratePer100" required value="${exStats.avgRatePer100}" oninput="syncExchangeInputs('rate')" class="w-full px-3 py-2 text-sm font-extrabold text-indigo-600 bg-indigo-50/40 border border-indigo-200 rounded-xl" />
+                </div>
+              </div>
+              <div>
+                <label class="text-xs font-bold text-slate-600 block mb-1">메모 (선택)</label>
+                <input type="text" name="memo" placeholder="예: 트래블월렛 100% 우대환전" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+              </div>
+              <button type="submit" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">환전 내역 저장하기</button>
+            </form>
+          </div>
+        `;
+      } else if (type === "exchange_list") {
+        html = `
+          <div class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <div class="bg-white w-full max-w-sm rounded-3xl p-5 shadow-2xl space-y-3">
+              <div class="flex items-center justify-between">
+                <h3 class="text-base font-extrabold text-slate-900">내 엔화 환전 내역</h3>
+                <button type="button" onclick="closeModal()" class="p-1 text-slate-400"><i data-lucide="x" class="w-5 h-5"></i></button>
+              </div>
+              <div class="max-h-72 overflow-y-auto space-y-2">
+                ${(trip.exchangeRecords || [])
+                  .map(
+                    (rec) => `
+                  <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 flex items-center justify-between">
+                    <div>
+                      <div class="text-xs font-extrabold text-slate-900">¥${Number(rec.jpyAmount).toLocaleString()} (₩${Number(rec.krwPaid).toLocaleString()})</div>
+                      <div class="text-[11px] text-slate-500">적용환율 ${rec.ratePer100}원 · ${escapeHtml(rec.memo)}</div>
+                    </div>
+                    <button type="button" onclick="deleteExchangeRecord('${rec.id}')" class="p-1.5 text-slate-400 hover:text-rose-500"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                  </div>
+                `
+                  )
+                  .join("")}
+              </div>
+            </div>
+          </div>
+        `;
+      } else if (type === "add_expense" || type === "edit_expense") {
+        const isEdit = type === "edit_expense";
+        const exp = isEdit ? data : { day: state.selectedDay, title: "", currency: state.expenseCurrency, amount: "", paymentMethod: "card", isTaxFree: false };
+        const curr = isEdit ? exp.currency : state.expenseCurrency;
+        html = `
+          <div class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <form onsubmit="submitExpenseForm(event, ${isEdit ? `'${exp.id}'` : "null"})" class="bg-white w-full max-w-sm rounded-3xl p-5 shadow-2xl space-y-3">
+              <div class="flex items-center justify-between">
+                <h3 class="text-base font-extrabold text-slate-900">${isEdit ? "지출 내역 수정" : "새 지출 기록"}</h3>
+                <button type="button" onclick="closeModal()" class="p-1 text-slate-400"><i data-lucide="x" class="w-5 h-5"></i></button>
+              </div>
+              ${
+                !isEdit
+                  ? `<div class="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
+                      <button type="button" onclick="setExpenseCurrency('JPY')" class="py-1.5 rounded-lg text-xs font-extrabold ${curr === "JPY" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}">¥ 엔화 (현지 결제)</button>
+                      <button type="button" onclick="setExpenseCurrency('KRW')" class="py-1.5 rounded-lg text-xs font-extrabold ${curr === "KRW" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}">₩ 원화 (항공·숙박 등)</button>
+                    </div>`
+                  : ""
+              }
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">시점</label>
+                  <select name="day" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl">
+                    <option value="0" ${exp.day === 0 ? "selected" : ""}>출국 전 (사전결제)</option>
+                    ${dayNumbers.map((d) => `<option value="${d}" ${exp.day === d ? "selected" : ""}>Day ${d}</option>`).join("")}
+                  </select>
+                </div>
+                ${
+                  curr === "JPY"
+                    ? `<div>
+                        <label class="text-xs font-bold text-slate-600 block mb-1">결제 수단</label>
+                        <select name="paymentMethod" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl">
+                          <option value="card" ${exp.paymentMethod === "card" ? "selected" : ""}>트래블카드</option>
+                          <option value="cash" ${exp.paymentMethod === "cash" ? "selected" : ""}>현금(엔화)</option>
+                          <option value="ic_card" ${exp.paymentMethod === "ic_card" ? "selected" : ""}>IC카드(교통)</option>
+                        </select>
+                      </div>`
+                    : ""
+                }
+              </div>
+              <div>
+                <label class="text-xs font-bold text-slate-600 block mb-1">지출 내역</label>
+                <input type="text" name="title" required placeholder="${curr === "KRW" ? "예: 항공권 왕복 결제" : "예: 편의점 야식 및 음료"}" value="${escapeHtml(exp.title)}" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl" />
+              </div>
+              <div>
+                <label class="text-xs font-bold text-slate-600 block mb-1">금액 (${curr === "KRW" ? "₩ 원화" : "¥ 엔화"})</label>
+                <input type="number" name="amount" required inputmode="numeric" placeholder="${curr === "KRW" ? "350000" : "1500"}" value="${escapeHtml(exp.amount)}" class="w-full px-3 py-2.5 text-base font-black bg-slate-50 border border-slate-200 rounded-xl" />
+              </div>
+              ${
+                curr === "JPY"
+                  ? `<label class="flex items-center gap-2 text-xs font-bold text-slate-600">
+                      <input type="checkbox" name="isTaxFree" ${exp.isTaxFree ? "checked" : ""} class="rounded text-indigo-600" />
+                      면세(Tax-Free) 적용 결제
+                    </label>`
+                  : ""
+              }
+              <button type="submit" class="w-full py-3 rounded-xl bg-slate-900 text-white text-xs font-extrabold">${isEdit ? "수정 완료" : "가계부 저장하기"}</button>
+            </form>
+          </div>
+        `;
+      } else if (type === "add_taxfree" || type === "edit_taxfree") {
+        const isEdit = type === "edit_taxfree";
+        const tf = isEdit ? data : { store: "", name: "", type: "consumable", amountJpy: "", memo: "" };
+        html = `
+          <div class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <form onsubmit="submitTaxFreeForm(event, ${isEdit ? `'${tf.id}'` : "null"})" class="bg-white w-full max-w-sm rounded-3xl p-5 shadow-2xl space-y-3">
+              <div class="flex items-center justify-between">
+                <h3 class="text-base font-extrabold text-slate-900">${isEdit ? "면세품 수정" : "면세품 구매 내역 추가"}</h3>
+                <button type="button" onclick="closeModal()" class="p-1 text-slate-400"><i data-lucide="x" class="w-5 h-5"></i></button>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">구매 매장</label>
+                  <input type="text" name="store" placeholder="예: 돈키호테" value="${escapeHtml(tf.store || "")}" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+                </div>
+                <div>
+                  <label class="text-xs font-bold text-slate-600 block mb-1">면세 구분</label>
+                  <select name="type" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl">
+                    <option value="consumable" ${tf.type === "consumable" ? "selected" : ""}>소모품 (식품·화장품·약)</option>
+                    <option value="general" ${tf.type === "general" ? "selected" : ""}>일반물품 (의류·가전·잡화)</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label class="text-xs font-bold text-slate-600 block mb-1">구매 품목명</label>
+                <input type="text" name="name" required placeholder="예: 이브 진통제, 퍼펙트휩, 로이스 초콜릿" value="${escapeHtml(tf.name)}" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl" />
+              </div>
+              <div>
+                <label class="text-xs font-bold text-slate-600 block mb-1">결제 금액 (¥ 엔화)</label>
+                <input type="number" name="amountJpy" required inputmode="numeric" placeholder="예: 12500" value="${escapeHtml(tf.amountJpy)}" class="w-full px-3 py-2 text-base font-black bg-slate-50 border border-slate-200 rounded-xl" />
+              </div>
+              <div>
+                <label class="text-xs font-bold text-slate-600 block mb-1">패킹 메모 (선택)</label>
+                <input type="text" name="memo" placeholder="예: 액체류 포함 · 위탁수하물 캐리어 보관" value="${escapeHtml(tf.memo || "")}" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl" />
+              </div>
+              ${
+                !isEdit
+                  ? `<div class="pt-1 border-t border-slate-100 space-y-2">
+                      <label class="flex items-center gap-2 text-xs font-bold text-slate-700">
+                        <input type="checkbox" ${state.taxFreeAlsoExpense ? "checked" : ""} onchange="toggleTaxFreeAlsoExpense(this.checked)" class="rounded text-indigo-600" />
+                        가계부 지출에도 동시에 기록하기
+                      </label>
+                      ${
+                        state.taxFreeAlsoExpense
+                          ? `<select name="paymentMethod" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl">
+                              <option value="card">결제수단: 트래블카드</option>
+                              <option value="cash">결제수단: 현금(엔화)</option>
+                            </select>`
+                          : ""
+                      }
+                    </div>`
+                  : ""
+              }
+              <button type="submit" class="w-full py-3 rounded-xl bg-slate-900 text-white text-xs font-extrabold">${isEdit ? "수정 완료" : "면세품 저장하기"}</button>
+            </form>
+          </div>
+        `;
+      } else if (type === "phrase_view") {
+        html = `
+          <div class="fixed inset-0 z-50 bg-slate-950 text-white flex flex-col justify-between p-6">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-extrabold px-3 py-1 rounded-full bg-indigo-500 text-white">${escapeHtml(data.situation)}</span>
+              <button type="button" onclick="closeModal()" class="p-2 rounded-full bg-slate-800 text-white"><i data-lucide="x" class="w-6 h-6"></i></button>
+            </div>
+            <div class="my-auto text-center space-y-6">
+              <p class="text-sm font-bold text-slate-400">${escapeHtml(data.kr)}</p>
+              <h2 class="text-4xl font-black leading-snug tracking-tight text-white break-keep">${escapeHtml(data.jp)}</h2>
+              <p class="text-lg font-bold text-emerald-400">[${escapeHtml(data.pron)}]</p>
+            </div>
+            <button type="button" onclick="closeModal()" class="w-full py-3.5 rounded-2xl bg-white text-slate-950 text-sm font-extrabold">화면 닫기</button>
+          </div>
+        `;
+      }
+
+      root.innerHTML = html;
+      if (window.lucide) window.lucide.createIcons();
+    }
+
+    function renderApp() {
+      renderHeader();
+      renderMain();
+      renderNav();
+      renderModal();
+      if (window.lucide) window.lucide.createIcons();
+    }
+
+    // 초기 렌더링 실행
+    renderApp();
+  </script>
+</body>
+</html>
